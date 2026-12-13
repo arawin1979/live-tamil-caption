@@ -64,6 +64,29 @@
       display: flex;
       align-items: center;
       gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    select.btn {
+      background: var(--surface-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      font-size: 13px;
+      font-weight: 600;
+      padding: 8px 10px;
+      border-radius: 8px;
+      cursor: pointer;
+    }
+
+    button.btn.primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #ffffff;
+    }
+
+    button.btn:disabled, select.btn:disabled {
+      opacity: 0.6;
+      cursor: not-allowed;
     }
 
     a.btn, button.btn {
@@ -198,6 +221,13 @@
         <div class="sub" id="metaLine">Connecting...</div>
       </div>
       <div class="actions">
+        <select class="btn" id="modelSelect" aria-label="Whisper model">
+          <option value="large-v3">large-v3 (Best Tamil)</option>
+          <option value="medium">medium (Cooler / Faster)</option>
+          <option value="large-v3-turbo">large-v3-turbo (Fastest)</option>
+          <option value="small">small (Ultra-light)</option>
+        </select>
+        <button class="btn primary" id="applyModelBtn" type="button">Switch Model</button>
         <button class="btn" id="pauseBtn" type="button">Pause</button>
         <a class="btn" href="/">Open Captions</a>
       </div>
@@ -278,9 +308,41 @@
     let paused = false;
 
     const pauseBtn = document.getElementById("pauseBtn");
+    const modelSelect = document.getElementById("modelSelect");
+    const applyModelBtn = document.getElementById("applyModelBtn");
+    let currentServerModel = "";
+
     pauseBtn.addEventListener("click", () => {
       paused = !paused;
       pauseBtn.textContent = paused ? "Resume" : "Pause";
+    });
+
+    applyModelBtn.addEventListener("click", async () => {
+      const targetModel = modelSelect.value;
+      applyModelBtn.disabled = true;
+      modelSelect.disabled = true;
+      applyModelBtn.textContent = "Switching...";
+      document.getElementById("metaLine").textContent =
+        `Switching to '${targetModel}' (first use downloads weights)...`;
+      try {
+        const res = await fetch("/api/model", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ model: targetModel }),
+        });
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({}));
+          throw new Error(err.detail || `HTTP ${res.status}`);
+        }
+        currentServerModel = targetModel;
+        await pollStats();
+      } catch (err) {
+        document.getElementById("metaLine").textContent = `Model switch failed: ${err.message}`;
+      } finally {
+        applyModelBtn.disabled = false;
+        modelSelect.disabled = false;
+        applyModelBtn.textContent = "Switch Model";
+      }
     });
 
     function setBar(el, pct) {
@@ -327,8 +389,13 @@
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const d = await res.json();
 
+        if (d.model.name && d.model.name !== currentServerModel && !applyModelBtn.disabled) {
+          currentServerModel = d.model.name;
+          modelSelect.value = d.model.name;
+        }
+
         document.getElementById("metaLine").textContent =
-          `Model: ${d.model.name} (${d.model.compute_type}) | Uptime: ${formatUptime(d.uptime_seconds)}`;
+          `Model: ${d.model.name} (${d.model.compute_type})${d.model.switching ? " [switching...]" : ""} | Uptime: ${formatUptime(d.uptime_seconds)}`;
 
         const latMs = d.pipeline.last_inference_ms;
         document.getElementById("latencyVal").textContent = `${latMs.toFixed(0)} ms`;

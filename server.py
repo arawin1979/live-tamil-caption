@@ -1,4 +1,6 @@
 import asyncio
+import gc
+import json
 import logging
 import os
 import sys
@@ -33,9 +35,10 @@ _configure_nvidia_dll_paths()
 import numpy as np
 import psutil
 import uvicorn
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse
 from faster_whisper import WhisperModel
+from pydantic import BaseModel
 
 try:
     import pynvml
@@ -94,13 +97,30 @@ SILENCE_FLUSH_SAMPLES = int(SILENCE_FLUSH_SECONDS * SAMPLE_RATE)
 OVERLAP_SAMPLES = int(OVERLAP_SECONDS * SAMPLE_RATE)
 MAX_BUFFER_SAMPLES = int(MAX_BUFFER_SECONDS * SAMPLE_RATE)
 
-MODEL_NAME = "large-v3"
+ALLOWED_MODELS = ("large-v3", "medium", "large-v3-turbo", "small")
+CONFIG_FILE = BASE_DIR / "config.json"
+
+
+def _load_saved_model_name() -> str:
+    if CONFIG_FILE.exists():
+        try:
+            data = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
+            saved = data.get("model")
+            if saved in ALLOWED_MODELS:
+                return saved
+        except Exception:
+            pass
+    return "large-v3"
+
+
+MODEL_NAME = _load_saved_model_name()
 DEVICE = "cuda"
 COMPUTE_TYPE = "int8_float16"
 
 # Single-worker executor serializes GPU inference so VRAM is never contended.
 executor = ThreadPoolExecutor(max_workers=1)
 whisper_model: WhisperModel | None = None
+model_switching = False
 
 # Lightweight runtime & pipeline metrics
 START_TIME = time.monotonic()
@@ -203,6 +223,54 @@ async def get_stats_page():
     return FileResponse(STATS_FILE, media_type="text/html")
 
 
+def _swap_model_sync(new_model: str) -> None:
+    """Unload current model, free VRAM, and load the requested faster-whisper model."""
+    global whisper_model, MODEL_NAME
+    logger.info(
+        "Loading faster-whisper model '%s' (device=%s, compute_type=%s)...",
+        new_model,
+        DEVICE,
+        COMPUTE_TYPE,
+    )
+    whisper_model = None
+    gc.collect()
+    whisper_model = WhisperModel(new_model, device=DEVICE, compute_type=COMPUTE_TYPE)
+    MODEL_NAME = new_model
+    _recent_latencies_ms.clear()
+    metrics["last_inference_ms"] = 0.0
+    try:
+        CONFIG_FILE.write_text(json.dumps({"model": new_model}), encoding="utf-8")
+    except Exception as exc:
+        logger.warning("Could not save config.json: %s", exc)
+    logger.info("Model '%s' loaded and ready for Tamil live captions.", new_model)
+
+
+class ModelSwitchRequest(BaseModel):
+    model: str
+
+
+@app.post("/api/model")
+async def switch_model_api(req: ModelSwitchRequest):
+    global model_switching
+    if req.model not in ALLOWED_MODELS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unsupported model '{req.model}'. Choose from: {', '.join(ALLOWED_MODELS)}",
+        )
+    if req.model == MODEL_NAME and whisper_model is not None:
+        return JSONResponse({"status": "ok", "model": MODEL_NAME})
+    if model_switching:
+        raise HTTPException(status_code=409, detail="Model switch already in progress.")
+
+    model_switching = True
+    try:
+        loop = asyncio.get_running_loop()
+        await loop.run_in_executor(executor, _swap_model_sync, req.model)
+        return JSONResponse({"status": "ok", "model": MODEL_NAME})
+    finally:
+        model_switching = False
+
+
 @app.get("/api/logs")
 async def get_logs_api(lines: int = 50):
     limit = max(1, min(200, lines))
@@ -258,6 +326,8 @@ async def get_stats_api():
                 "name": MODEL_NAME,
                 "device": DEVICE,
                 "compute_type": COMPUTE_TYPE,
+                "available_models": list(ALLOWED_MODELS),
+                "switching": model_switching,
             },
             "pipeline": {
                 "active_clients": metrics["active_clients"],
