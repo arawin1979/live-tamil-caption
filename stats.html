@@ -156,6 +156,38 @@
     .ok { color: var(--ok); }
     .warn { color: var(--warn); }
     .danger { color: var(--danger); }
+
+    details.log-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px 16px;
+    }
+
+    details.log-card summary {
+      cursor: pointer;
+      font-size: 13px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+      user-select: none;
+    }
+
+    pre.log-box {
+      margin: 12px 0 0;
+      padding: 12px;
+      background: var(--surface-2);
+      border-radius: 8px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12px;
+      line-height: 1.45;
+      color: var(--text);
+      max-height: 260px;
+      overflow: auto;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
   </style>
 </head>
 <body>
@@ -231,6 +263,11 @@
         <svg class="spark" id="latSpark" viewBox="0 0 300 76" preserveAspectRatio="none"></svg>
       </div>
     </section>
+
+    <details class="log-card" id="logDetails">
+      <summary>Recent Server Logs (logs/server.log)</summary>
+      <pre class="log-box" id="logBox">Loading logs...</pre>
+    </details>
   </div>
 
   <script>
@@ -334,6 +371,19 @@
         drawSpark("latSpark", latHistory, 2000, "#f59e0b");
       } catch (err) {
         document.getElementById("metaLine").textContent = `Stats error: ${err.message}`;
+      }
+
+      const logDetails = document.getElementById("logDetails");
+      if (logDetails.open) {
+        try {
+          const logRes = await fetch("/api/logs?lines=40", { cache: "no-store" });
+          if (logRes.ok) {
+            const logData = await logRes.json();
+            const logBox = document.getElementById("logBox");
+            logBox.textContent = logData.lines.length ? logData.lines.join("\n") : "(no log lines yet)";
+            logBox.scrollTop = logBox.scrollHeight;
+          }
+        } catch (_err) {}
       }
     }
 

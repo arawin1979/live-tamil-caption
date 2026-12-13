@@ -37,9 +37,14 @@ The server listens on `https://0.0.0.0:8443` (first run downloads the `large-v3`
 
 ### Auto-Start on Windows Logon (Optional)
 
-Keep this separate from Homebox so each service has independent restarts and logs (`logs/server.log`):
+Keep this separate from Homebox so each service has independent restarts and rotating logs (`logs/server.log`, 10 MB × 5 backups):
 ```powershell
+# Windowless (no terminal window, recommended):
+.\register-startup.ps1 -Windowless
+
+# Or visible terminal window:
 .\register-startup.ps1
+
 Start-ScheduledTask -TaskName LiveTamilCaptions
 ```
 

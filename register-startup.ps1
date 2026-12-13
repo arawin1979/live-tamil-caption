@@ -1,13 +1,30 @@
+param(
+    [switch]$Windowless
+)
+
 $ErrorActionPreference = "Stop"
 
 $ProjectRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
-$StartScript = Join-Path $ProjectRoot "start-server.ps1"
 $TaskName = "LiveTamilCaptions"
 
-$Action = New-ScheduledTaskAction `
-    -Execute "powershell.exe" `
-    -Argument "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$StartScript`"" `
-    -WorkingDirectory $ProjectRoot
+if ($Windowless) {
+    $PythonW = Join-Path $ProjectRoot ".venv\Scripts\pythonw.exe"
+    if (-not (Test-Path $PythonW)) {
+        throw "pythonw.exe not found at $PythonW. Run .\setup.ps1 first."
+    }
+    $Action = New-ScheduledTaskAction `
+        -Execute $PythonW `
+        -Argument "`"$(Join-Path $ProjectRoot 'server.py')`"" `
+        -WorkingDirectory $ProjectRoot
+    $ModeLabel = "windowless (pythonw.exe)"
+} else {
+    $StartScript = Join-Path $ProjectRoot "start-server.ps1"
+    $Action = New-ScheduledTaskAction `
+        -Execute "powershell.exe" `
+        -Argument "-NoProfile -ExecutionPolicy Bypass -File `"$StartScript`"" `
+        -WorkingDirectory $ProjectRoot
+    $ModeLabel = "visible terminal"
+}
 
 $Trigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
 $Settings = New-ScheduledTaskSettingsSet `
@@ -21,9 +38,10 @@ Register-ScheduledTask `
     -Action $Action `
     -Trigger $Trigger `
     -Settings $Settings `
-    -Description "Auto-start Live Tamil Captions HTTPS/WSS server at logon" `
+    -Description "Auto-start Live Tamil Captions HTTPS/WSS server at logon ($ModeLabel)" `
     -Force | Out-Null
 
-Write-Host "Scheduled Task '$TaskName' registered to start at logon." -ForegroundColor Green
+Write-Host "Scheduled Task '$TaskName' registered in $ModeLabel mode." -ForegroundColor Green
+Write-Host "Logs are written to: $(Join-Path $ProjectRoot 'logs\server.log')"
 Write-Host "To start it now:  Start-ScheduledTask -TaskName $TaskName"
 Write-Host "To remove it:     Unregister-ScheduledTask -TaskName $TaskName -Confirm:`$false"

@@ -6,6 +6,7 @@ import time
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
+from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
 # Ensure pip-installed NVIDIA CUDA/cuDNN DLLs in .venv are discoverable on Windows
@@ -41,10 +42,41 @@ try:
 except ImportError:
     pynvml = None
 
+BASE_DIR = Path(__file__).resolve().parent
+INDEX_FILE = BASE_DIR / "index.html"
+STATS_FILE = BASE_DIR / "stats.html"
+LOG_DIR = BASE_DIR / "logs"
+LOG_DIR.mkdir(exist_ok=True)
+LOG_FILE = LOG_DIR / "server.log"
+
+# Under pythonw.exe (windowless), sys.stdout/sys.stderr are None; bind to devnull
+# so Uvicorn's StreamHandler never crashes on None.isatty().
+if sys.stdout is None:
+    sys.stdout = open(os.devnull, "w", encoding="utf-8")
+if sys.stderr is None:
+    sys.stderr = open(os.devnull, "w", encoding="utf-8")
+
+_log_formatter = logging.Formatter("%(asctime)s [%(levelname)s] %(message)s")
+_file_handler = RotatingFileHandler(
+    LOG_FILE,
+    maxBytes=10 * 1024 * 1024,
+    backupCount=5,
+    encoding="utf-8",
+)
+_file_handler.setFormatter(_log_formatter)
+
+_stream_handler = logging.StreamHandler()
+_stream_handler.setFormatter(_log_formatter)
+
 logging.basicConfig(
     level=logging.INFO,
-    format="%(asctime)s [%(levelname)s] %(message)s",
+    handlers=[_file_handler, _stream_handler],
+    force=True,
 )
+for _uv_logger_name in ("uvicorn", "uvicorn.error", "uvicorn.access"):
+    _uv_logger = logging.getLogger(_uv_logger_name)
+    _uv_logger.addHandler(_file_handler)
+
 logger = logging.getLogger("live-tamil-caption")
 
 # Audio & rolling buffer configuration
@@ -65,10 +97,6 @@ MAX_BUFFER_SAMPLES = int(MAX_BUFFER_SECONDS * SAMPLE_RATE)
 MODEL_NAME = "large-v3"
 DEVICE = "cuda"
 COMPUTE_TYPE = "int8_float16"
-
-BASE_DIR = Path(__file__).resolve().parent
-INDEX_FILE = BASE_DIR / "index.html"
-STATS_FILE = BASE_DIR / "stats.html"
 
 # Single-worker executor serializes GPU inference so VRAM is never contended.
 executor = ThreadPoolExecutor(max_workers=1)
@@ -173,6 +201,19 @@ async def get_index():
 @app.get("/stats")
 async def get_stats_page():
     return FileResponse(STATS_FILE, media_type="text/html")
+
+
+@app.get("/api/logs")
+async def get_logs_api(lines: int = 50):
+    limit = max(1, min(200, lines))
+    if not LOG_FILE.exists():
+        return JSONResponse({"lines": []})
+    try:
+        with LOG_FILE.open("r", encoding="utf-8", errors="replace") as f:
+            tail = list(deque(f, maxlen=limit))
+        return JSONResponse({"lines": [line.rstrip("\r\n") for line in tail]})
+    except Exception as exc:
+        return JSONResponse({"lines": [f"Error reading logs: {exc}"]})
 
 
 @app.get("/api/stats")
