@@ -1,0 +1,344 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Server Monitor — Live Tamil Captions</title>
+  <style>
+    :root {
+      --bg: #0b0d10;
+      --surface: #141820;
+      --surface-2: #1b212c;
+      --border: #262e3d;
+      --text: #f1f5f9;
+      --muted: #8b95a8;
+      --accent: #3b82f6;
+      --ok: #22c55e;
+      --warn: #f59e0b;
+      --danger: #ef4444;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      padding: 20px;
+      background: var(--bg);
+      color: var(--text);
+      font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+    }
+
+    .container {
+      max-width: 1120px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+      padding: 14px 18px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+    }
+
+    .title-group h1 {
+      margin: 0;
+      font-size: 18px;
+      font-weight: 700;
+    }
+
+    .title-group .sub {
+      font-size: 13px;
+      color: var(--muted);
+      margin-top: 3px;
+    }
+
+    .actions {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    a.btn, button.btn {
+      appearance: none;
+      text-decoration: none;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text);
+      font-size: 13px;
+      font-weight: 600;
+      padding: 8px 13px;
+      border-radius: 8px;
+      cursor: pointer;
+    }
+
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+      gap: 14px;
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .card-label {
+      font-size: 12px;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+      font-weight: 600;
+    }
+
+    .card-value {
+      font-size: 28px;
+      font-weight: 700;
+      line-height: 1.1;
+    }
+
+    .card-sub {
+      font-size: 13px;
+      color: var(--muted);
+    }
+
+    .bar-track {
+      width: 100%;
+      height: 8px;
+      background: var(--surface-2);
+      border-radius: 999px;
+      overflow: hidden;
+    }
+
+    .bar-fill {
+      height: 100%;
+      width: 0%;
+      background: var(--accent);
+      transition: width 0.3s ease, background-color 0.3s ease;
+    }
+
+    .spark-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .spark-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+    }
+
+    svg.spark {
+      width: 100%;
+      height: 76px;
+      display: block;
+      background: var(--surface-2);
+      border-radius: 8px;
+    }
+
+    .ok { color: var(--ok); }
+    .warn { color: var(--warn); }
+    .danger { color: var(--danger); }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div class="title-group">
+        <h1>Live Tamil Captions — Performance Monitor</h1>
+        <div class="sub" id="metaLine">Connecting...</div>
+      </div>
+      <div class="actions">
+        <button class="btn" id="pauseBtn" type="button">Pause</button>
+        <a class="btn" href="/">Open Captions</a>
+      </div>
+    </header>
+
+    <section class="grid">
+      <div class="card">
+        <div class="card-label">Inference Latency</div>
+        <div class="card-value" id="latencyVal">-- ms</div>
+        <div class="card-sub" id="latencySub">Avg: -- ms | RTF: --</div>
+      </div>
+
+      <div class="card">
+        <div class="card-label">Windows CPU</div>
+        <div class="card-value" id="cpuVal">--%</div>
+        <div class="bar-track"><div class="bar-fill" id="cpuBar"></div></div>
+        <div class="card-sub" id="cpuSub">Server process: --%</div>
+      </div>
+
+      <div class="card">
+        <div class="card-label">Windows RAM</div>
+        <div class="card-value" id="ramVal">--%</div>
+        <div class="bar-track"><div class="bar-fill" id="ramBar"></div></div>
+        <div class="card-sub" id="ramSub">Server process: -- MB</div>
+      </div>
+
+      <div class="card">
+        <div class="card-label">GPU &amp; VRAM</div>
+        <div class="card-value" id="gpuVal">--%</div>
+        <div class="bar-track"><div class="bar-fill" id="vramBar"></div></div>
+        <div class="card-sub" id="gpuSub">VRAM: -- / -- MB | Temp: --°C</div>
+      </div>
+
+      <div class="card">
+        <div class="card-label">Audio Pipeline</div>
+        <div class="card-value" id="clientsVal">0 clients</div>
+        <div class="card-sub" id="pipelineSub">Buffer: 0.0s | Chunks: 0 (0 silent)</div>
+      </div>
+    </section>
+
+    <section class="grid">
+      <div class="spark-card">
+        <div class="spark-header">
+          <span class="card-label">CPU % History</span>
+          <span class="card-sub" id="cpuHistVal">--%</span>
+        </div>
+        <svg class="spark" id="cpuSpark" viewBox="0 0 300 76" preserveAspectRatio="none"></svg>
+      </div>
+
+      <div class="spark-card">
+        <div class="spark-header">
+          <span class="card-label">GPU % History</span>
+          <span class="card-sub" id="gpuHistVal">--%</span>
+        </div>
+        <svg class="spark" id="gpuSpark" viewBox="0 0 300 76" preserveAspectRatio="none"></svg>
+      </div>
+
+      <div class="spark-card">
+        <div class="spark-header">
+          <span class="card-label">Inference Latency History (ms)</span>
+          <span class="card-sub" id="latHistVal">-- ms</span>
+        </div>
+        <svg class="spark" id="latSpark" viewBox="0 0 300 76" preserveAspectRatio="none"></svg>
+      </div>
+    </section>
+  </div>
+
+  <script>
+    const MAX_POINTS = 40;
+    const cpuHistory = [];
+    const gpuHistory = [];
+    const latHistory = [];
+    let paused = false;
+
+    const pauseBtn = document.getElementById("pauseBtn");
+    pauseBtn.addEventListener("click", () => {
+      paused = !paused;
+      pauseBtn.textContent = paused ? "Resume" : "Pause";
+    });
+
+    function setBar(el, pct) {
+      const clamped = Math.max(0, Math.min(100, pct || 0));
+      el.style.width = `${clamped.toFixed(1)}%`;
+      el.style.backgroundColor =
+        clamped >= 85 ? "var(--danger)" : clamped >= 65 ? "var(--warn)" : "var(--accent)";
+    }
+
+    function pushHistory(arr, val) {
+      arr.push(val);
+      if (arr.length > MAX_POINTS) arr.shift();
+    }
+
+    function drawSpark(svgId, values, maxVal, color) {
+      const svg = document.getElementById(svgId);
+      if (values.length < 2) {
+        svg.innerHTML = "";
+        return;
+      }
+      const w = 300;
+      const h = 76;
+      const pad = 6;
+      const top = Math.max(maxVal, ...values, 1);
+      const pts = values.map((v, i) => {
+        const x = (i / (MAX_POINTS - 1)) * w;
+        const y = h - pad - ((v / top) * (h - pad * 2));
+        return `${x.toFixed(1)},${y.toFixed(1)}`;
+      });
+      svg.innerHTML = `<polyline fill="none" stroke="${color}" stroke-width="2.2" points="${pts.join(" ")}" />`;
+    }
+
+    function formatUptime(secs) {
+      const h = Math.floor(secs / 3600);
+      const m = Math.floor((secs % 3600) / 60);
+      const s = Math.floor(secs % 60);
+      return `${h}h ${m}m ${s}s`;
+    }
+
+    async function pollStats() {
+      if (paused) return;
+      try {
+        const res = await fetch("/api/stats", { cache: "no-store" });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const d = await res.json();
+
+        document.getElementById("metaLine").textContent =
+          `Model: ${d.model.name} (${d.model.compute_type}) | Uptime: ${formatUptime(d.uptime_seconds)}`;
+
+        const latMs = d.pipeline.last_inference_ms;
+        document.getElementById("latencyVal").textContent = `${latMs.toFixed(0)} ms`;
+        document.getElementById("latencySub").textContent =
+          `Avg: ${d.pipeline.avg_inference_ms.toFixed(0)} ms | RTF: ${d.pipeline.realtime_factor.toFixed(2)}x`;
+
+        document.getElementById("cpuVal").textContent = `${d.system.cpu_percent.toFixed(1)}%`;
+        setBar(document.getElementById("cpuBar"), d.system.cpu_percent);
+        document.getElementById("cpuSub").textContent =
+          `Server process: ${d.system.process_cpu_percent.toFixed(1)}%`;
+
+        document.getElementById("ramVal").textContent = `${d.system.ram_percent.toFixed(1)}%`;
+        setBar(document.getElementById("ramBar"), d.system.ram_percent);
+        document.getElementById("ramSub").textContent =
+          `System: ${(d.system.ram_used_mb / 1024).toFixed(1)} / ${(d.system.ram_total_mb / 1024).toFixed(1)} GB | Server: ${d.system.process_ram_mb.toFixed(0)} MB`;
+
+        if (d.gpu.available) {
+          document.getElementById("gpuVal").textContent = `${d.gpu.gpu_util_percent.toFixed(0)}%`;
+          setBar(document.getElementById("vramBar"), d.gpu.vram_percent);
+          document.getElementById("gpuSub").textContent =
+            `VRAM: ${d.gpu.vram_used_mb.toFixed(0)} / ${d.gpu.vram_total_mb.toFixed(0)} MB (${d.gpu.vram_percent.toFixed(0)}%) | ${d.gpu.temp_c}°C`;
+          pushHistory(gpuHistory, d.gpu.gpu_util_percent);
+          document.getElementById("gpuHistVal").textContent = `${d.gpu.gpu_util_percent.toFixed(0)}%`;
+          drawSpark("gpuSpark", gpuHistory, 100, "#22c55e");
+        } else {
+          document.getElementById("gpuVal").textContent = "N/A";
+          document.getElementById("gpuSub").textContent = "NVML unavailable";
+        }
+
+        document.getElementById("clientsVal").textContent =
+          `${d.pipeline.active_clients} ${d.pipeline.active_clients === 1 ? "client" : "clients"}`;
+        document.getElementById("pipelineSub").textContent =
+          `Buffer: ${d.pipeline.buffer_seconds.toFixed(1)}s | Chunks: ${d.pipeline.chunks_processed} (${d.pipeline.chunks_skipped_silence} silent)`;
+
+        pushHistory(cpuHistory, d.system.cpu_percent);
+        pushHistory(latHistory, latMs);
+        document.getElementById("cpuHistVal").textContent = `${d.system.cpu_percent.toFixed(1)}%`;
+        document.getElementById("latHistVal").textContent = `${latMs.toFixed(0)} ms`;
+        drawSpark("cpuSpark", cpuHistory, 100, "#3b82f6");
+        drawSpark("latSpark", latHistory, 2000, "#f59e0b");
+      } catch (err) {
+        document.getElementById("metaLine").textContent = `Stats error: ${err.message}`;
+      }
+    }
+
+    pollStats();
+    setInterval(pollStats, 2000);
+  </script>
+</body>
+</html>

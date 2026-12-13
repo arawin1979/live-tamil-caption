@@ -1,0 +1,465 @@
+<!DOCTYPE html>
+<html lang="ta">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Live Tamil Captions</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Tamil:wght@400;600;700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg: #000000;
+      --surface: #0d0f13;
+      --surface-hover: #1a1f28;
+      --border: #252b36;
+      --text: #ffd54f;
+      --muted: #8b95a8;
+      --accent: #3b82f6;
+      --danger: #ef4444;
+      --ok: #22c55e;
+      --caption-size: 36px;
+    }
+
+    :root[data-theme="cinema-white"] {
+      --bg: #000000;
+      --surface: #0d0f13;
+      --surface-hover: #1a1f28;
+      --border: #252b36;
+      --text: #ffffff;
+      --muted: #94a3b8;
+    }
+
+    :root[data-theme="soft-cream"] {
+      --bg: #12151c;
+      --surface: #181c26;
+      --surface-hover: #232938;
+      --border: #2d3548;
+      --text: #fff8e7;
+      --muted: #94a3b8;
+    }
+
+    :root[data-theme="daylight"] {
+      --bg: #f8fafc;
+      --surface: #ffffff;
+      --surface-hover: #e2e8f0;
+      --border: #cbd5e1;
+      --text: #0f172a;
+      --muted: #475569;
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      background-color: var(--bg);
+      color: var(--text);
+      font-family: "Noto Sans Tamil", "Tamil Sangam MN", "Latha", system-ui, -apple-system, sans-serif;
+      overflow: hidden;
+    }
+
+    .app {
+      display: flex;
+      flex-direction: column;
+      height: 100dvh;
+      max-width: 1100px;
+      margin: 0 auto;
+    }
+
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 16px;
+      background-color: var(--surface);
+      border-bottom: 1px solid var(--border);
+      flex-shrink: 0;
+      flex-wrap: wrap;
+    }
+
+    .status-group {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 14px;
+      color: var(--muted);
+    }
+
+    .dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background-color: var(--muted);
+      transition: background-color 0.2s ease;
+    }
+
+    .dot.live {
+      background-color: var(--ok);
+      box-shadow: 0 0 8px var(--ok);
+    }
+
+    .dot.error {
+      background-color: var(--danger);
+    }
+
+    .controls {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    button {
+      appearance: none;
+      border: 1px solid var(--border);
+      background-color: var(--surface-hover);
+      color: var(--text);
+      font-family: inherit;
+      font-size: 15px;
+      font-weight: 600;
+      padding: 9px 14px;
+      border-radius: 10px;
+      cursor: pointer;
+      transition: transform 0.08s ease, background-color 0.15s ease;
+    }
+
+    button:active {
+      transform: scale(0.97);
+    }
+
+    button.primary {
+      background-color: var(--accent);
+      border-color: var(--accent);
+      color: #ffffff;
+      min-width: 96px;
+    }
+
+    button.primary.stop {
+      background-color: var(--danger);
+      border-color: var(--danger);
+    }
+
+    main {
+      flex: 1;
+      overflow-y: auto;
+      padding: 20px 20px 48px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      -webkit-overflow-scrolling: touch;
+    }
+
+    .placeholder {
+      margin: auto;
+      text-align: center;
+      color: var(--muted);
+      font-size: 18px;
+      line-height: 1.6;
+      max-width: 440px;
+    }
+
+    .caption-line {
+      font-size: var(--caption-size);
+      line-height: 1.5;
+      font-weight: 600;
+      color: var(--text);
+      opacity: 0.52;
+      letter-spacing: 0.01em;
+      word-break: break-word;
+      transition: opacity 0.2s ease;
+      animation: fadeIn 0.18s ease-out;
+    }
+
+    .caption-line:last-child {
+      opacity: 1;
+    }
+
+    @keyframes fadeIn {
+      from { opacity: 0.3; transform: translateY(4px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <header>
+      <div class="status-group">
+        <span id="statusDot" class="dot"></span>
+        <span id="statusText">Idle</span>
+      </div>
+      <div class="controls">
+        <button id="themeBtn" type="button" aria-label="Switch color theme">Theme: Yellow</button>
+        <button id="fontDownBtn" type="button" aria-label="Decrease font size">A-</button>
+        <button id="fontUpBtn" type="button" aria-label="Increase font size">A+</button>
+        <button id="clearBtn" type="button">Clear</button>
+        <button id="toggleBtn" class="primary" type="button">Start</button>
+      </div>
+    </header>
+
+    <main id="captions">
+      <div id="placeholder" class="placeholder">
+        Tap <strong>Start</strong> to stream audio to the caption server.<br />
+        Keep this page open while watching.
+      </div>
+    </main>
+  </div>
+
+  <script>
+    const TARGET_SAMPLE_RATE = 16000;
+    const MIN_FONT_PX = 18;
+    const MAX_FONT_PX = 72;
+
+    const statusDot = document.getElementById("statusDot");
+    const statusText = document.getElementById("statusText");
+    const captionsEl = document.getElementById("captions");
+    const placeholderEl = document.getElementById("placeholder");
+    const toggleBtn = document.getElementById("toggleBtn");
+    const clearBtn = document.getElementById("clearBtn");
+    const themeBtn = document.getElementById("themeBtn");
+    const fontDownBtn = document.getElementById("fontDownBtn");
+    const fontUpBtn = document.getElementById("fontUpBtn");
+
+    const THEMES = [
+      { id: "cinema-yellow", label: "Yellow" },
+      { id: "cinema-white", label: "White" },
+      { id: "soft-cream", label: "Cream" },
+      { id: "daylight", label: "Day" },
+    ];
+
+    let themeIndex = Math.max(
+      0,
+      THEMES.findIndex((t) => t.id === localStorage.getItem("captionTheme"))
+    );
+    let fontSize = Number(localStorage.getItem("captionFontSize")) || 36;
+    let isRunning = false;
+
+    function applyTheme(index) {
+      themeIndex = index % THEMES.length;
+      const theme = THEMES[themeIndex];
+      if (theme.id === "cinema-yellow") {
+        document.documentElement.removeAttribute("data-theme");
+      } else {
+        document.documentElement.setAttribute("data-theme", theme.id);
+      }
+      themeBtn.textContent = `Theme: ${theme.label}`;
+      localStorage.setItem("captionTheme", theme.id);
+    }
+
+    applyTheme(themeIndex);
+    document.documentElement.style.setProperty("--caption-size", `${fontSize}px`);
+    let ws = null;
+    let mediaStream = null;
+    let audioCtx = null;
+    let sourceNode = null;
+    let processorNode = null;
+    let wakeLock = null;
+
+    function setStatus(text, state = "idle") {
+      statusText.textContent = text;
+      statusDot.className = "dot" + (state === "live" ? " live" : state === "error" ? " error" : "");
+    }
+
+    function updateFontSize(delta) {
+      fontSize = Math.min(MAX_FONT_PX, Math.max(MIN_FONT_PX, fontSize + delta));
+      document.documentElement.style.setProperty("--caption-size", `${fontSize}px`);
+      localStorage.setItem("captionFontSize", String(fontSize));
+    }
+
+    function appendCaption(text) {
+      if (placeholderEl && placeholderEl.parentNode) {
+        placeholderEl.remove();
+      }
+      const line = document.createElement("div");
+      line.className = "caption-line";
+      line.textContent = text;
+      captionsEl.appendChild(line);
+      captionsEl.scrollTop = captionsEl.scrollHeight;
+    }
+
+    // Downsample from device sampleRate to 16kHz Int16 PCM using boxcar averaging
+    function downsampleToInt16(float32Buffer, inputRate, outputRate) {
+      if (inputRate === outputRate) {
+        const out = new Int16Array(float32Buffer.length);
+        for (let i = 0; i < float32Buffer.length; i++) {
+          const s = Math.max(-1, Math.min(1, float32Buffer[i]));
+          out[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
+        }
+        return out;
+      }
+
+      const ratio = inputRate / outputRate;
+      const newLength = Math.floor(float32Buffer.length / ratio);
+      const out = new Int16Array(newLength);
+      for (let i = 0; i < newLength; i++) {
+        const start = Math.floor(i * ratio);
+        const end = Math.min(Math.floor((i + 1) * ratio), float32Buffer.length);
+        let sum = 0;
+        let count = 0;
+        for (let j = start; j < end; j++) {
+          sum += float32Buffer[j];
+          count++;
+        }
+        const sample = Math.max(-1, Math.min(1, count > 0 ? sum / count : 0));
+        out[i] = sample < 0 ? sample * 0x8000 : sample * 0x7fff;
+      }
+      return out;
+    }
+
+    async function requestWakeLock() {
+      if (!("wakeLock" in navigator)) return;
+      try {
+        wakeLock = await navigator.wakeLock.request("screen");
+      } catch (_err) {
+        // Ignore wake lock errors on unsupported or low-power states
+      }
+    }
+
+    async function releaseWakeLock() {
+      if (wakeLock) {
+        try {
+          await wakeLock.release();
+        } catch (_err) {}
+        wakeLock = null;
+      }
+    }
+
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible" && isRunning) {
+        requestWakeLock();
+      }
+    });
+
+    async function start() {
+      if (isRunning) return;
+      isRunning = true;
+      toggleBtn.textContent = "Stop";
+      toggleBtn.classList.add("stop");
+      setStatus("Connecting...", "idle");
+
+      try {
+        await requestWakeLock();
+
+        mediaStream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            channelCount: 1,
+            echoCancellation: false,
+            noiseSuppression: false,
+            autoGainControl: true,
+          },
+          video: false,
+        });
+
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        try {
+          audioCtx = new AudioCtx({ sampleRate: TARGET_SAMPLE_RATE });
+        } catch (_err) {
+          audioCtx = new AudioCtx();
+        }
+        if (audioCtx.state === "suspended") {
+          await audioCtx.resume();
+        }
+
+        const wsProto = location.protocol === "https:" ? "wss:" : "ws:";
+        ws = new WebSocket(`${wsProto}//${location.host}/ws`);
+        ws.binaryType = "arraybuffer";
+
+        ws.onopen = () => {
+          setStatus("Listening (ta)", "live");
+          sourceNode = audioCtx.createMediaStreamSource(mediaStream);
+          processorNode = audioCtx.createScriptProcessor(4096, 1, 1);
+
+          processorNode.onaudioprocess = (event) => {
+            if (!isRunning || !ws || ws.readyState !== WebSocket.OPEN) return;
+            const input = event.inputBuffer.getChannelData(0);
+            const pcm16 = downsampleToInt16(input, audioCtx.sampleRate, TARGET_SAMPLE_RATE);
+            if (pcm16.length > 0) {
+              ws.send(pcm16.buffer);
+            }
+          };
+
+          sourceNode.connect(processorNode);
+          processorNode.connect(audioCtx.destination);
+        };
+
+        ws.onmessage = (event) => {
+          try {
+            const msg = JSON.parse(event.data);
+            if (msg.type === "caption" && msg.text) {
+              appendCaption(msg.text);
+            }
+          } catch (_err) {}
+        };
+
+        ws.onerror = () => {
+          setStatus("WebSocket error", "error");
+        };
+
+        ws.onclose = () => {
+          if (isRunning) {
+            stop("Disconnected");
+          }
+        };
+      } catch (err) {
+        stop(`Error: ${err.message || "Mic unavailable"}`, true);
+      }
+    }
+
+    async function stop(statusLabel = "Idle", isError = false) {
+      isRunning = false;
+      toggleBtn.textContent = "Start";
+      toggleBtn.classList.remove("stop");
+
+      if (processorNode) {
+        processorNode.disconnect();
+        processorNode.onaudioprocess = null;
+        processorNode = null;
+      }
+      if (sourceNode) {
+        sourceNode.disconnect();
+        sourceNode = null;
+      }
+      if (audioCtx) {
+        try {
+          await audioCtx.close();
+        } catch (_err) {}
+        audioCtx = null;
+      }
+      if (mediaStream) {
+        mediaStream.getTracks().forEach((t) => t.stop());
+        mediaStream = null;
+      }
+      if (ws) {
+        try {
+          ws.close();
+        } catch (_err) {}
+        ws = null;
+      }
+
+      await releaseWakeLock();
+      setStatus(statusLabel, isError ? "error" : "idle");
+    }
+
+    toggleBtn.addEventListener("click", () => {
+      if (isRunning) {
+        stop("Idle");
+      } else {
+        start();
+      }
+    });
+
+    clearBtn.addEventListener("click", () => {
+      captionsEl.innerHTML = "";
+    });
+
+    themeBtn.addEventListener("click", () => applyTheme(themeIndex + 1));
+    fontDownBtn.addEventListener("click", () => updateFontSize(-4));
+    fontUpBtn.addEventListener("click", () => updateFontSize(4));
+  </script>
+</body>
+</html>

@@ -1,0 +1,28 @@
+# Virtual environment
+.venv/
+venv/
+
+# Python cache
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Local TLS certificates & private keys
+cert.pem
+cert-key.pem
+*.pem
+*.key
+
+# Downloaded Whisper / HuggingFace model caches
+.cache/
+models/
+huggingface/
+*.bin
+*.safetensors
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+logs/
