@@ -20,7 +20,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from caption_pipeline import CaptionStream, TranscriptSegment, Transcriber
+from caption_pipeline import CaptionStream, DecodedPhrase, Transcriber
 from model_runtime import (
     ModelRuntime,
     ModelSwitchConflictError,
@@ -109,7 +109,7 @@ def create_cuda_model_loader():
 
         model = WhisperModel(source, device=device, compute_type=compute_type)
 
-        def transcribe(audio: np.ndarray) -> list[TranscriptSegment]:
+        def transcribe(audio: np.ndarray) -> list[DecodedPhrase]:
             segments, _info = model.transcribe(
                 audio,
                 language="ta",
@@ -125,7 +125,7 @@ def create_cuda_model_loader():
                 repetition_penalty=1.1,
             )
             return [
-                TranscriptSegment(
+                DecodedPhrase(
                     text=seg.text,
                     no_speech_prob=float(getattr(seg, "no_speech_prob", 0.0)),
                 )
@@ -158,7 +158,7 @@ def create_app(
         model_loader=create_cuda_model_loader(),
     )
 
-    active_clients: dict[WebSocket, CaptionStream] = {}
+    active_sessions: dict[WebSocket, CaptionStream] = {}
     start_time = time.monotonic()
     process = psutil.Process(os.getpid())
     nvml_handle = None
@@ -195,7 +195,7 @@ def create_app(
 
     async def broadcast_status(status: str, model_id: str) -> None:
         if status == "switching":
-            for stream in active_clients.values():
+            for stream in active_sessions.values():
                 stream.reset()
         payload = {
             "type": "status",
@@ -203,11 +203,11 @@ def create_app(
             "model": model_id,
             "operator": app_runtime.operator_snapshot(),
         }
-        for ws in list(active_clients):
+        for ws in list(active_sessions):
             try:
                 await ws.send_json(payload)
             except Exception:
-                active_clients.pop(ws, None)
+                active_sessions.pop(ws, None)
 
     @app.get("/")
     async def get_index():
@@ -301,14 +301,14 @@ def create_app(
                 gpu_info = {"available": False}
 
         snap = app_runtime.operator_snapshot()
-        max_buffer = max((s.buffer_seconds for s in active_clients.values()), default=0.0)
+        max_buffer = max((s.buffer_seconds for s in active_sessions.values()), default=0.0)
         return JSONResponse(
             {
                 "uptime_seconds": time.monotonic() - start_time,
                 "operator": snap,
                 "model": snap,
                 "pipeline": app_runtime.pipeline_snapshot(
-                    active_clients=len(active_clients),
+                    active_sessions=len(active_sessions),
                     buffer_seconds=max_buffer,
                 ),
                 "system": {
@@ -327,8 +327,8 @@ def create_app(
     async def websocket_endpoint(websocket: WebSocket):
         await websocket.accept()
         stream = CaptionStream()
-        active_clients[websocket] = stream
-        logger.info("Client connected from %s", websocket.client)
+        active_sessions[websocket] = stream
+        logger.info("Session connected from %s", websocket.client)
 
         snap = app_runtime.operator_snapshot()
         await websocket.send_json(
@@ -374,11 +374,11 @@ def create_app(
                 if pending is not None:
                     inference_task = asyncio.create_task(run_inference(pending))
         except WebSocketDisconnect:
-            logger.info("Client disconnected: %s", websocket.client)
+            logger.info("Session disconnected: %s", websocket.client)
         except Exception as exc:
             logger.exception("WebSocket error: %s", exc)
         finally:
-            active_clients.pop(websocket, None)
+            active_sessions.pop(websocket, None)
             if inference_task and not inference_task.done():
                 inference_task.cancel()
 

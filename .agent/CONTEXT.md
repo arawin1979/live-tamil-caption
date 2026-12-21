@@ -13,7 +13,7 @@ Self-hosted, real-time Tamil live-captioning web server on Windows 11 (NVIDIA RT
 See [ARCHITECTURE.md](../ARCHITECTURE.md), [GLOSSARY.md](../GLOSSARY.md), and [adr/](../adr/) for full details.
 1. **Streaming Pipeline (`caption_pipeline.py`):**
    - Pure stdlib + `numpy` **module** (`CaptionStream`, `transcribe_chunk()`, `repair_caption()`).
-   - `16 kHz` mono PCM16 input, `WINDOW_SECONDS = 3.0`, `MIN_FLUSH_SECONDS = 0.9`, `SILENCE_FLUSH_SECONDS = 0.38`, `OVERLAP_SECONDS = 0.5`, `MAX_BUFFER_SECONDS = 8.0`, `SPEECH_RMS_THRESHOLD = 0.006`, `SILENCE_GATE_RMS = 0.003`.
+   - `16 kHz` mono PCM16 input, `MAX_CHUNK_SECONDS = 3.0`, `MIN_FLUSH_SECONDS = 0.9`, `SILENCE_FLUSH_SECONDS = 0.38`, `OVERLAP_SECONDS = 0.5`, `MAX_BUFFER_SECONDS = 8.0`, `SPEECH_RMS_THRESHOLD = 0.006`, `SILENCE_GATE_RMS = 0.003`.
    - Always-on **Repetition collapse** and **Overlap trim**, optional **Pure-Tamil words**, `no_speech_prob <= max_no_speech_prob` (`0.75`), and `5.0s` duplicate suppression.
 2. **Model Runtime & Operator Store (`model_runtime.py`):**
    - `ModelRuntime` serializes CUDA inference and `Model` swaps on `ThreadPoolExecutor(max_workers=1)`, enforces unload-before-load + rollback on failure, and persists `config.json` (`large-v3`, `int8_float16` default) and `pure_tamil_words.json`.

@@ -17,7 +17,7 @@ class TestServerHttpAndWebSocket(unittest.TestCase):
     def test_http_endpoints_and_ws_caption_flow(self) -> None:
         from fastapi.testclient import TestClient
 
-        from caption_pipeline import MIN_FLUSH_SAMPLES, SILENCE_FLUSH_SAMPLES, TranscriptSegment
+        from caption_pipeline import DecodedPhrase, MIN_FLUSH_SAMPLES, SILENCE_FLUSH_SAMPLES
         from model_runtime import ModelRuntime
         from server import create_app
 
@@ -27,7 +27,7 @@ class TestServerHttpAndWebSocket(unittest.TestCase):
             def fake_loader(source: str, _device: str, _compute: str):
                 if source == "small":
                     raise RuntimeError("broken checkpoint")
-                return lambda _audio: [TranscriptSegment(f"தமிழ் ({source})")]
+                return lambda _audio: [DecodedPhrase(f"தமிழ் ({source})")]
 
             runtime = ModelRuntime(
                 config_path=root / "config.json",
@@ -64,6 +64,7 @@ class TestServerHttpAndWebSocket(unittest.TestCase):
                 res_stats = client.get("/api/stats")
                 self.assertEqual(res_stats.status_code, 200)
                 self.assertEqual(res_stats.json()["operator"]["current_model"], "medium")
+                self.assertEqual(res_stats.json()["pipeline"]["active_sessions"], 0)
 
                 res_js = client.get("/static/operator_controls.js")
                 self.assertEqual(res_js.status_code, 200)

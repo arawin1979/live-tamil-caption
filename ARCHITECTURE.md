@@ -47,15 +47,15 @@ flowchart LR
 Deep in-process **module** (stdlib + `numpy` only) behind a small **interface** (`CaptionStream`, `transcribe_chunk()`, `repair_caption()`), with **Model** transcription injected across a two-**adapter** **seam** (`Transcriber`).
 
 - **Chunk & Overlap invariants (ADR 0001):**
-  - `3.0s` max **Chunk** with `0.5s` **Overlap** (`OVERLAP_SECONDS = 0.5`).
-  - `0.38s` silence flush (`>= 0.9s` buffered after packet `RMS >= 0.006`).
-  - Resets `_had_speech` and `_silence_samples` on max-window cuts so a retained `0.5s` **Overlap** tail cannot spuriously trigger a silence flush without new speech.
+  - `3.0s` max **Chunk** (`MAX_CHUNK_SECONDS = 3.0`) with `0.5s` **Overlap** (`OVERLAP_SECONDS = 0.5`).
+  - `0.38s` silence pause cut (`>= 0.9s` buffered after packet `RMS >= 0.006`).
+  - Resets `_had_speech` and `_silence_samples` on max-**Chunk** cuts so a retained `0.5s` **Overlap** tail cannot spuriously trigger a pause cut without new speech.
   - Clears `_previous_text` when an intermediate **Chunk** returns empty text so stale words never trim unrelated later **Captions**.
 - **Hallucination & Caption repair invariants:**
   - `< 0.003` RMS pre-inference silence gate skips `Transcriber` execution.
-  - Segments with `no_speech_prob > max_no_speech_prob` (`0.75` default) are dropped regardless of `avg_logprob`.
-  - **Repetition collapse** (3+ identical consecutive tokens) and **Overlap trim** (up to 4 boundary words) are always on; **Pure-Tamil words** replacement is optional and off by default.
-  - `5.0s` duplicate suppression window blocks back-to-back identical **Hallucination** lines while allowing genuine repeats later.
+  - **Phrases** (`DecodedPhrase`) with `no_speech_prob > max_no_speech_prob` (`0.75` default) are dropped regardless of `avg_logprob`.
+  - **Repetition collapse** (3+ identical consecutive tokens) and **Overlap trim** (up to 4 boundary words) are always on; **Pure-Tamil words** replacement via the **Loanword map** (`pure_tamil_words.json`) is optional and off by default.
+  - **Duplicate suppression** (`5.0s` window) blocks back-to-back identical **Hallucination** lines within the same **Session** while allowing genuine repeats later.
 
 ### 2. Single-GPU Model Runtime & Operator Store (`model_runtime.py`)
 Deep **module** owning `ModelRuntime`, single-GPU serialization, and **Operator** settings persistence (`config.json` and `pure_tamil_words.json`).
@@ -70,7 +70,7 @@ Deep **module** owning `ModelRuntime`, single-GPU serialization, and **Operator*
 Thin FastAPI/Uvicorn transport **module** with **zero import-time side effects**.
 
 - `bootstrap_runtime_environment()` handles Windows `pythonw.exe` stdio guards, pip-installed NVIDIA CUDA/cuDNN DLL `PATH` wiring, and `10 MB × 5` rotating file logs (`logs/server.log`).
-- `create_app()` mounts `/static`, wires HTTP routes and `/ws` (creating one `CaptionStream` per connected **Viewer** and resetting streams during **Model** swaps), and polls concrete `psutil` / NVML host stats without a speculative single-**adapter** telemetry **seam**.
+- `create_app()` mounts `/static`, wires HTTP routes and `/ws` (creating one `CaptionStream` per active **Session** and resetting **Sessions** during **Model** swaps), and polls concrete `psutil` / NVML host stats without a speculative single-**adapter** telemetry **seam**.
 
 ### 4. Browser Modules (`static/`, `index.html`, `stats.html`)
 Zero-build ES **modules** served from `/static`:
@@ -99,4 +99,4 @@ The **interface is the test surface** — automated tests run offline without a 
 ## Related Docs
 
 - [GLOSSARY.md](GLOSSARY.md) — Domain terminology (**Viewer**, **Operator**, **Chunk**, **Overlap**, **Caption**, **Model**, **Hallucination**, **Repetition collapse**, **Overlap trim**, **Pure-Tamil words**).
-- [adr/](adr/) — Architecture Decision Records ([0001](adr/0001-model-and-latency-tuning.md), [0002](adr/0002-ipad-readability-and-monitoring.md), [0003](adr/0003-keep-large-v3-over-tamil-finetune.md)).
+- [adr/](adr/) — Architecture Decision Records ([0001](adr/0001-model-and-latency-tuning.md), [0002](adr/0002-in-process-nvml-performance-monitoring.md), [0003](adr/0003-keep-large-v3-over-tamil-finetune.md)).

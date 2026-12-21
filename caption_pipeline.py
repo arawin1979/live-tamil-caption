@@ -10,7 +10,7 @@ import numpy as np
 
 # Audio & rolling buffer constants (ADR 0001)
 SAMPLE_RATE = 16000
-WINDOW_SECONDS = 3.0
+MAX_CHUNK_SECONDS = 3.0
 MIN_FLUSH_SECONDS = 0.9
 SILENCE_FLUSH_SECONDS = 0.38
 OVERLAP_SECONDS = 0.5
@@ -18,7 +18,7 @@ MAX_BUFFER_SECONDS = 8.0
 SPEECH_RMS_THRESHOLD = 0.006
 SILENCE_GATE_RMS = 0.003
 
-WINDOW_SAMPLES = int(WINDOW_SECONDS * SAMPLE_RATE)
+MAX_CHUNK_SAMPLES = int(MAX_CHUNK_SECONDS * SAMPLE_RATE)
 MIN_FLUSH_SAMPLES = int(MIN_FLUSH_SECONDS * SAMPLE_RATE)
 SILENCE_FLUSH_SAMPLES = int(SILENCE_FLUSH_SECONDS * SAMPLE_RATE)
 OVERLAP_SAMPLES = int(OVERLAP_SECONDS * SAMPLE_RATE)
@@ -29,14 +29,14 @@ _STRAY_EDGE_PUNCT_RE = re.compile(r"^[\s.,!?;:\-–—…\"']+|[\s.,!?;:\-–—
 
 
 @dataclass(frozen=True)
-class TranscriptSegment:
-    """Single decoded segment returned across the transcription seam."""
+class DecodedPhrase:
+    """Single decoded phrase returned across the transcription seam."""
 
     text: str
     no_speech_prob: float = 0.0
 
 
-Transcriber = Callable[[np.ndarray], Sequence[TranscriptSegment]]
+Transcriber = Callable[[np.ndarray], Sequence[DecodedPhrase]]
 
 
 @dataclass(frozen=True)
@@ -44,7 +44,7 @@ class CaptionConfig:
     """Immutable caption-repair and hallucination-guard settings."""
 
     pure_tamil_words_enabled: bool = False
-    pure_tamil_words: Mapping[str, str] = field(default_factory=dict)
+    loanword_map: Mapping[str, str] = field(default_factory=dict)
     duplicate_suppress_seconds: float = 5.0
     max_no_speech_prob: float = 0.75
 
@@ -72,7 +72,7 @@ def repair_caption(
     text: str,
     previous_text: str = "",
     *,
-    pure_tamil_words: Mapping[str, str] | None = None,
+    loanword_map: Mapping[str, str] | None = None,
 ) -> str:
     """Apply always-on repetition collapse + overlap trim and optional pure-Tamil words."""
     if not text:
@@ -84,9 +84,9 @@ def repair_caption(
     # 1. Repetition collapse (always on): collapse 3+ consecutive repeated tokens
     cleaned = _REPEAT_TOKEN_RE.sub(r"\1", cleaned)
 
-    # 2. Pure-Tamil words (optional): normalize English loanwords to native Tamil
-    if pure_tamil_words:
-        for src, dst in pure_tamil_words.items():
+    # 2. Pure-Tamil words (optional): normalize English loanwords using Loanword map
+    if loanword_map:
+        for src, dst in loanword_map.items():
             pattern = rf"(?<!\S){re.escape(src)}(?=[.,!?;:\s]|$)"
             cleaned = re.sub(pattern, dst, cleaned)
 
@@ -122,11 +122,11 @@ def transcribe_chunk(
             audio_seconds=audio_seconds,
         )
 
-    segments = transcriber(pending.audio)
+    phrases = transcriber(pending.audio)
     parts = [
-        seg.text.strip()
-        for seg in segments
-        if seg.text and seg.text.strip() and seg.no_speech_prob <= config.max_no_speech_prob
+        phrase.text.strip()
+        for phrase in phrases
+        if phrase.text and phrase.text.strip() and phrase.no_speech_prob <= config.max_no_speech_prob
     ]
     raw_text = " ".join(parts).strip()
     if not raw_text:
@@ -136,11 +136,11 @@ def transcribe_chunk(
             audio_seconds=audio_seconds,
         )
 
-    active_glossary = config.pure_tamil_words if config.pure_tamil_words_enabled else None
+    active_loanword_map = config.loanword_map if config.pure_tamil_words_enabled else None
     caption = repair_caption(
         raw_text,
         pending.previous_text,
-        pure_tamil_words=active_glossary,
+        loanword_map=active_loanword_map,
     )
     return ChunkOutcome(
         caption=caption,
@@ -205,14 +205,14 @@ class CaptionStream:
         if self._in_flight:
             return None
 
-        silence_flush = (
+        pause_cut = (
             self._had_speech
             and self._buffer.size >= MIN_FLUSH_SAMPLES
             and self._silence_samples >= SILENCE_FLUSH_SAMPLES
         )
-        max_window_flush = self._buffer.size >= WINDOW_SAMPLES
+        max_chunk_cut = self._buffer.size >= MAX_CHUNK_SAMPLES
 
-        if silence_flush:
+        if pause_cut:
             chunk = self._buffer.copy()
             self._buffer = np.empty(0, dtype=np.float32)
             self._had_speech = False
@@ -225,11 +225,11 @@ class CaptionStream:
                 epoch=self._epoch,
             )
 
-        if max_window_flush:
-            chunk = self._buffer[:WINDOW_SAMPLES].copy()
-            self._buffer = self._buffer[WINDOW_SAMPLES - OVERLAP_SAMPLES :]
+        if max_chunk_cut:
+            chunk = self._buffer[:MAX_CHUNK_SAMPLES].copy()
+            self._buffer = self._buffer[MAX_CHUNK_SAMPLES - OVERLAP_SAMPLES :]
             # Reset speech/silence tracking so retained 0.5s overlap does not
-            # spuriously trigger a silence flush without new speech.
+            # spuriously trigger a pause cut without new speech.
             self._had_speech = False
             self._silence_samples = 0
             self._in_flight = True

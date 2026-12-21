@@ -14,8 +14,8 @@ from pathlib import Path
 from typing import Awaitable, Callable, Mapping
 
 from caption_pipeline import (
+    MAX_CHUNK_SECONDS,
     SAMPLE_RATE,
-    WINDOW_SECONDS,
     CaptionConfig,
     ChunkOutcome,
     PendingChunk,
@@ -105,12 +105,12 @@ class ModelRuntime:
             raw_cfg, "duplicate_suppress_seconds", 5.0, 0.0, 60.0
         )
         self._max_no_speech_prob = _float_cfg(raw_cfg, "max_no_speech_prob", 0.75, 0.0, 1.0)
-        self._pure_tamil_words = self._read_pure_tamil_file()
+        self._loanword_map = self._read_pure_tamil_file()
 
         self._chunks_processed = 0
         self._chunks_skipped_silence = 0
         self._last_inference_ms = 0.0
-        self._last_chunk_seconds = WINDOW_SECONDS
+        self._last_chunk_seconds = MAX_CHUNK_SECONDS
         self._recent_latencies_ms: deque[float] = deque(maxlen=20)
 
     @property
@@ -148,17 +148,17 @@ class ModelRuntime:
                 logger.warning("Could not save %s: %s", self._config_path.name, exc)
 
     def _read_pure_tamil_file(self) -> dict[str, str]:
-        glossary: dict[str, str] = {}
+        loanword_map: dict[str, str] = {}
         if self._pure_tamil_path.exists():
             try:
                 custom = json.loads(self._pure_tamil_path.read_text(encoding="utf-8"))
                 if isinstance(custom, dict):
                     for k, v in custom.items():
                         if isinstance(k, str) and isinstance(v, str) and k.strip():
-                            glossary[k.strip()] = v.strip()
+                            loanword_map[k.strip()] = v.strip()
             except Exception as exc:
                 logger.warning("Could not read %s: %s", self._pure_tamil_path.name, exc)
-        return glossary
+        return loanword_map
 
     def _ensure_executor(self) -> ThreadPoolExecutor:
         if self._executor is None:
@@ -195,7 +195,7 @@ class ModelRuntime:
         """Return an immutable snapshot of Caption repair and Hallucination guard settings."""
         return CaptionConfig(
             pure_tamil_words_enabled=self._pure_tamil_enabled,
-            pure_tamil_words=self._pure_tamil_words,
+            loanword_map=self._loanword_map,
             duplicate_suppress_seconds=self._duplicate_suppress_seconds,
             max_no_speech_prob=self._max_no_speech_prob,
         )
@@ -317,7 +317,7 @@ class ModelRuntime:
             "available_models": models,
         }
 
-    def pipeline_snapshot(self, *, active_clients: int, buffer_seconds: float) -> dict:
+    def pipeline_snapshot(self, *, active_sessions: int, buffer_seconds: float) -> dict:
         """Return runtime pipeline telemetry for /api/stats."""
         avg_ms = (
             sum(self._recent_latencies_ms) / len(self._recent_latencies_ms)
@@ -326,7 +326,8 @@ class ModelRuntime:
         )
         rtf = (self._last_inference_ms / 1000.0) / self._last_chunk_seconds
         return {
-            "active_clients": active_clients,
+            "active_sessions": active_sessions,
+            "active_clients": active_sessions,
             "chunks_processed": self._chunks_processed,
             "chunks_skipped_silence": self._chunks_skipped_silence,
             "last_inference_ms": self._last_inference_ms,

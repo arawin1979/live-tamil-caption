@@ -258,7 +258,7 @@
 
       <div class="card">
         <div class="card-label">Audio Pipeline</div>
-        <div class="card-value" id="clientsVal">0 clients</div>
+        <div class="card-value" id="sessionsVal">0 sessions</div>
         <div class="card-sub" id="pipelineSub">Buffer: 0.0s | Chunks: 0 (0 silent)</div>
       </div>
     </section>
@@ -405,8 +405,9 @@
           document.getElementById("gpuSub").textContent = "NVML unavailable";
         }
 
-        document.getElementById("clientsVal").textContent =
-          `${d.pipeline.active_clients} ${d.pipeline.active_clients === 1 ? "client" : "clients"}`;
+        const sessions = d.pipeline.active_sessions ?? d.pipeline.active_clients ?? 0;
+        document.getElementById("sessionsVal").textContent =
+          `${sessions} ${sessions === 1 ? "session" : "sessions"}`;
         document.getElementById("pipelineSub").textContent =
           `Buffer: ${d.pipeline.buffer_seconds.toFixed(1)}s | Chunks: ${d.pipeline.chunks_processed} (${d.pipeline.chunks_skipped_silence} silent)`;
 

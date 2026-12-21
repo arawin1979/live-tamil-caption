@@ -11,7 +11,7 @@ from pathlib import Path
 
 import numpy as np
 
-from caption_pipeline import PendingChunk, TranscriptSegment
+from caption_pipeline import DecodedPhrase, PendingChunk
 from model_runtime import (
     ModelRuntime,
     ModelSwitchConflictError,
@@ -38,7 +38,7 @@ class TestModelRuntime(unittest.IsolatedAsyncioTestCase):
                 # Invariant: no previous transcriber may remain alive when loading a new one
                 self.assertIsNone(runtime._transcriber)
                 loaded_models.append(source)
-                return lambda _audio: [TranscriptSegment(f"from-{source}")]
+                return lambda _audio: [DecodedPhrase(f"from-{source}")]
 
             runtime = ModelRuntime(
                 config_path=cfg_path,
@@ -77,7 +77,7 @@ class TestModelRuntime(unittest.IsolatedAsyncioTestCase):
             def failing_medium_loader(source: str, _device: str, _compute: str):
                 if source == "medium":
                     raise OSError("Simulated Hub timeout")
-                return lambda _audio: [TranscriptSegment("வணக்கம் நண்பா")]
+                return lambda _audio: [DecodedPhrase("வணக்கம் நண்பா")]
 
             runtime = ModelRuntime(
                 config_path=cfg_path,

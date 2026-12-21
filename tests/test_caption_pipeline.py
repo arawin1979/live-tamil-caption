@@ -7,14 +7,14 @@ import unittest
 import numpy as np
 
 from caption_pipeline import (
+    MAX_CHUNK_SAMPLES,
     MIN_FLUSH_SAMPLES,
     OVERLAP_SAMPLES,
     SAMPLE_RATE,
     SILENCE_FLUSH_SAMPLES,
-    WINDOW_SAMPLES,
     CaptionConfig,
     CaptionStream,
-    TranscriptSegment,
+    DecodedPhrase,
     repair_caption,
     transcribe_chunk,
 )
@@ -34,9 +34,9 @@ class TestCaptionPipeline(unittest.TestCase):
         def fake_transcriber(_audio: np.ndarray):
             nonlocal called
             called = True
-            return [TranscriptSegment("வணக்கம்!")]
+            return [DecodedPhrase("வணக்கம்!")]
 
-        stream.push_pcm16(_pcm_bytes(0.001, WINDOW_SAMPLES))
+        stream.push_pcm16(_pcm_bytes(0.001, MAX_CHUNK_SAMPLES))
         pending = stream.pop_ready_chunk()
         self.assertIsNotNone(pending)
         outcome = transcribe_chunk(pending, fake_transcriber, CaptionConfig())
@@ -55,7 +55,7 @@ class TestCaptionPipeline(unittest.TestCase):
         self.assertTrue(pending.reset_previous_after)
 
         def fake_transcriber(_audio: np.ndarray):
-            return [TranscriptSegment("அவன் வீட்டுக்கு போனான்")]
+            return [DecodedPhrase("அவன் வீட்டுக்கு போனான்")]
 
         outcome = transcribe_chunk(pending, fake_transcriber, CaptionConfig())
         caption = stream.complete_chunk(pending, outcome, now=1.0)
@@ -64,8 +64,8 @@ class TestCaptionPipeline(unittest.TestCase):
 
     def test_overlap_trim_and_spurious_overlap_flush_regression(self) -> None:
         stream = CaptionStream()
-        # Push 3.0s of speech -> triggers max_window_flush, keeps 0.5s overlap
-        stream.push_pcm16(_pcm_bytes(0.05, WINDOW_SAMPLES))
+        # Push 3.0s of speech -> triggers max_chunk_cut, keeps 0.5s overlap
+        stream.push_pcm16(_pcm_bytes(0.05, MAX_CHUNK_SAMPLES))
         pending1 = stream.pop_ready_chunk()
         self.assertIsNotNone(pending1)
         self.assertFalse(pending1.reset_previous_after)
@@ -73,50 +73,50 @@ class TestCaptionPipeline(unittest.TestCase):
 
         out1 = transcribe_chunk(
             pending1,
-            lambda _a: [TranscriptSegment("அவன் வீட்டுக்கு போனான்")],
+            lambda _a: [DecodedPhrase("அவன் வீட்டுக்கு போனான்")],
             CaptionConfig(),
         )
         self.assertEqual(stream.complete_chunk(pending1, out1, now=1.0), "அவன் வீட்டுக்கு போனான்")
 
-        # Regression: 0.5s of pure silence after a max_window_flush must NOT spuriously flush
+        # Regression: 0.5s of pure silence after a max_chunk_cut must NOT spuriously flush
         # the retained 0.5s overlap tail without new speech.
         stream.push_pcm16(_pcm_bytes(0.0, SILENCE_FLUSH_SAMPLES + 500))
         self.assertIsNone(stream.pop_ready_chunk())
 
-        # Now push new speech reaching WINDOW_SAMPLES and verify overlap trim
-        remaining = WINDOW_SAMPLES - int(stream.buffer_seconds * SAMPLE_RATE)
+        # Now push new speech reaching MAX_CHUNK_SAMPLES and verify overlap trim
+        remaining = MAX_CHUNK_SAMPLES - int(stream.buffer_seconds * SAMPLE_RATE)
         stream.push_pcm16(_pcm_bytes(0.05, remaining))
         pending2 = stream.pop_ready_chunk()
         self.assertIsNotNone(pending2)
         out2 = transcribe_chunk(
             pending2,
-            lambda _a: [TranscriptSegment("வீட்டுக்கு போனான் நேற்று")],
+            lambda _a: [DecodedPhrase("வீட்டுக்கு போனான் நேற்று")],
             CaptionConfig(),
         )
         self.assertEqual(stream.complete_chunk(pending2, out2, now=4.0), "நேற்று")
 
     def test_empty_intermediate_chunk_clears_previous_text(self) -> None:
         stream = CaptionStream()
-        stream.push_pcm16(_pcm_bytes(0.05, WINDOW_SAMPLES))
+        stream.push_pcm16(_pcm_bytes(0.05, MAX_CHUNK_SAMPLES))
         p1 = stream.pop_ready_chunk()
         out1 = transcribe_chunk(
-            p1, lambda _a: [TranscriptSegment("அவன் வீட்டுக்கு போனான்")], CaptionConfig()
+            p1, lambda _a: [DecodedPhrase("அவன் வீட்டுக்கு போனான்")], CaptionConfig()
         )
         stream.complete_chunk(p1, out1, now=1.0)
 
-        # Next max-window chunk returns empty (e.g. high no_speech_prob hallucination dropped)
-        stream.push_pcm16(_pcm_bytes(0.05, WINDOW_SAMPLES - OVERLAP_SAMPLES))
+        # Next max-chunk cut returns empty (e.g. high no_speech_prob hallucination dropped)
+        stream.push_pcm16(_pcm_bytes(0.05, MAX_CHUNK_SAMPLES - OVERLAP_SAMPLES))
         p2 = stream.pop_ready_chunk()
         out2 = transcribe_chunk(
-            p2, lambda _a: [TranscriptSegment("வணக்கம்!", no_speech_prob=0.9)], CaptionConfig()
+            p2, lambda _a: [DecodedPhrase("வணக்கம்!", no_speech_prob=0.9)], CaptionConfig()
         )
         self.assertEqual(stream.complete_chunk(p2, out2, now=4.0), "")
 
         # Third chunk starts with "வீட்டுக்கு போனான்" legitimately; must NOT be trimmed by chunk 1
-        stream.push_pcm16(_pcm_bytes(0.05, WINDOW_SAMPLES - OVERLAP_SAMPLES))
+        stream.push_pcm16(_pcm_bytes(0.05, MAX_CHUNK_SAMPLES - OVERLAP_SAMPLES))
         p3 = stream.pop_ready_chunk()
         out3 = transcribe_chunk(
-            p3, lambda _a: [TranscriptSegment("வீட்டுக்கு போனான்")], CaptionConfig()
+            p3, lambda _a: [DecodedPhrase("வீட்டுக்கு போனான்")], CaptionConfig()
         )
         self.assertEqual(stream.complete_chunk(p3, out3, now=7.0), "வீட்டுக்கு போனான்")
 
@@ -130,8 +130,8 @@ class TestCaptionPipeline(unittest.TestCase):
         out = transcribe_chunk(
             pending,
             lambda _a: [
-                TranscriptSegment("வணக்கம்!", no_speech_prob=0.85),
-                TranscriptSegment("நல்லா இருக்கீங்களா", no_speech_prob=0.10),
+                DecodedPhrase("வணக்கம்!", no_speech_prob=0.85),
+                DecodedPhrase("நல்லா இருக்கீங்களா", no_speech_prob=0.10),
             ],
             cfg,
         )
@@ -139,13 +139,13 @@ class TestCaptionPipeline(unittest.TestCase):
 
     def test_repetition_collapse_and_pure_tamil_words(self) -> None:
         self.assertEqual(repair_caption("என்ன என்ன என்ன இது"), "என்ன இது")
-        glossary = {"ஹாஸ்பிடல்": "மருத்துவமனை"}
+        loanword_map = {"ஹாஸ்பிடல்": "மருத்துவமனை"}
         self.assertEqual(
-            repair_caption("சாரி ஹாஸ்பிடல் போனேன்", pure_tamil_words=None),
+            repair_caption("சாரி ஹாஸ்பிடல் போனேன்", loanword_map=None),
             "சாரி ஹாஸ்பிடல் போனேன்",
         )
         self.assertEqual(
-            repair_caption("சாரி ஹாஸ்பிடல் போனேன்", pure_tamil_words=glossary),
+            repair_caption("சாரி ஹாஸ்பிடல் போனேன்", loanword_map=loanword_map),
             "சாரி மருத்துவமனை போனேன்",
         )
 
@@ -157,15 +157,15 @@ class TestCaptionPipeline(unittest.TestCase):
 
         stream.push_pcm16(speech)
         first = stream.process_pcm16_sync(
-            silence, lambda _a: [TranscriptSegment("சரி")], cfg, now=10.0
+            silence, lambda _a: [DecodedPhrase("சரி")], cfg, now=10.0
         )
         stream.push_pcm16(speech)
         blocked = stream.process_pcm16_sync(
-            silence, lambda _a: [TranscriptSegment("சரி")], cfg, now=13.0
+            silence, lambda _a: [DecodedPhrase("சரி")], cfg, now=13.0
         )
         stream.push_pcm16(speech)
         allowed = stream.process_pcm16_sync(
-            silence, lambda _a: [TranscriptSegment("சரி")], cfg, now=15.5
+            silence, lambda _a: [DecodedPhrase("சரி")], cfg, now=15.5
         )
         self.assertEqual(first, ["சரி"])
         self.assertEqual(blocked, [])
@@ -173,13 +173,13 @@ class TestCaptionPipeline(unittest.TestCase):
 
     def test_reset_discards_in_flight_stale_chunk(self) -> None:
         stream = CaptionStream()
-        stream.push_pcm16(_pcm_bytes(0.05, WINDOW_SAMPLES))
+        stream.push_pcm16(_pcm_bytes(0.05, MAX_CHUNK_SAMPLES))
         pending = stream.pop_ready_chunk()
         self.assertTrue(stream.in_flight)
 
         stream.reset()
         self.assertFalse(stream.in_flight)
-        out = transcribe_chunk(pending, lambda _a: [TranscriptSegment("பழைய வரி")], CaptionConfig())
+        out = transcribe_chunk(pending, lambda _a: [DecodedPhrase("பழைய வரி")], CaptionConfig())
         self.assertEqual(stream.complete_chunk(pending, out, now=2.0), "")
 
 
