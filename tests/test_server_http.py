@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import logging
 import tempfile
 import unittest
 from pathlib import Path
@@ -37,6 +38,10 @@ class TestServerHttpAndWebSocket(unittest.TestCase):
             app = create_app(runtime, enable_file_logging=False, enable_nvml=False)
 
             with TestClient(app) as client:
+                uv_access = logging.getLogger("uvicorn.access")
+                self.assertTrue(uv_access.propagate)
+                self.assertEqual(uv_access.handlers, [])
+
                 res_health = client.get("/health")
                 self.assertEqual(res_health.status_code, 200)
                 self.assertEqual(res_health.json(), {"status": "ok", "model_loaded": True})

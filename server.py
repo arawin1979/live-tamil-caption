@@ -90,14 +90,18 @@ def bootstrap_runtime_environment(*, enable_file_logging: bool = True) -> None:
             encoding="utf-8",
         )
         handlers.insert(0, file_handler)
-        for uv_logger_name in ("uvicorn", "uvicorn.error", "uvicorn.access"):
-            logging.getLogger(uv_logger_name).addHandler(file_handler)
 
     formatter = logging.Formatter("%(asctime)s [%(levelname)s] %(message)s")
     for h in handlers:
         h.setFormatter(formatter)
 
     logging.basicConfig(level=logging.INFO, handlers=handlers, force=True)
+
+    for uv_logger_name in ("uvicorn", "uvicorn.error", "uvicorn.access"):
+        uv_logger = logging.getLogger(uv_logger_name)
+        uv_logger.handlers.clear()
+        uv_logger.propagate = True
+        uv_logger.setLevel(logging.INFO)
 
 
 def create_cuda_model_loader():
@@ -408,4 +412,5 @@ if __name__ == "__main__":
         ssl_keyfile=str(key_file),
         timeout_graceful_shutdown=2,
         log_level="info",
+        log_config=None,
     )
