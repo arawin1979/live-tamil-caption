@@ -4,18 +4,18 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import logging.config
 import os
 import sys
 import time
 from collections import deque
 from contextlib import asynccontextmanager
-from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
 import numpy as np
 import psutil
 import uvicorn
-from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -43,7 +43,7 @@ CONFIG_FILE = BASE_DIR / "config.json"
 PURE_TAMIL_FILE = BASE_DIR / "pure_tamil_words.json"
 
 logger = logging.getLogger("live-tamil-caption")
-_bootstrapped = False
+_configured_dll_dirs: set[str] = set()
 
 
 def _configure_nvidia_dll_paths() -> None:
@@ -58,68 +58,74 @@ def _configure_nvidia_dll_paths() -> None:
         for bin_dir in nvidia_dir.glob("*/bin"):
             if bin_dir.is_dir():
                 bin_str = str(bin_dir)
+                if bin_str in _configured_dll_dirs:
+                    continue
+                _configured_dll_dirs.add(bin_str)
                 if bin_str not in os.environ.get("PATH", ""):
                     os.environ["PATH"] = bin_str + os.pathsep + os.environ.get("PATH", "")
                 if hasattr(os, "add_dll_directory"):
                     os.add_dll_directory(bin_str)
 
 
-_QUIET_ACCESS_PATHS = frozenset({"/api/stats", "/api/logs", "/health"})
+QUIET_HTTP_PATHS = frozenset({"/api/stats", "/api/logs", "/health"})
+LOG_FORMAT = "%(asctime)s [%(levelname)s] %(message)s"
 
 
-class _QuietPollingAccessFilter(logging.Filter):
-    """Skip high-frequency polling and health routes in uvicorn.access logs."""
+def build_logging_config(*, log_file: Path | None) -> dict:
+    """Build a standard dictConfig logging schema for console and rotating file output."""
+    handlers: dict[str, dict] = {}
+    active_handlers: list[str] = []
 
-    def filter(self, record: logging.LogRecord) -> bool:
-        if isinstance(record.args, tuple) and len(record.args) >= 3:
-            path = str(record.args[2]).split("?", 1)[0]
-            return path not in _QUIET_ACCESS_PATHS
-        msg = record.getMessage()
-        return not any(
-            f" {p} " in msg or f" {p}?" in msg for p in _QUIET_ACCESS_PATHS
-        )
+    if log_file is not None:
+        log_file.parent.mkdir(parents=True, exist_ok=True)
+        handlers["file"] = {
+            "class": "logging.handlers.RotatingFileHandler",
+            "formatter": "standard",
+            "filename": str(log_file),
+            "maxBytes": 10 * 1024 * 1024,
+            "backupCount": 5,
+            "encoding": "utf-8",
+        }
+        active_handlers.append("file")
+
+    # Under pythonw.exe (windowless), sys.stderr is None; only attach console when present.
+    if sys.stderr is not None:
+        handlers["console"] = {
+            "class": "logging.StreamHandler",
+            "formatter": "standard",
+            "stream": "ext://sys.stderr",
+        }
+        active_handlers.append("console")
+
+    if not active_handlers:
+        handlers["null"] = {"class": "logging.NullHandler"}
+        active_handlers.append("null")
+
+    return {
+        "version": 1,
+        "disable_existing_loggers": False,
+        "formatters": {
+            "standard": {"format": LOG_FORMAT},
+        },
+        "handlers": handlers,
+        "root": {
+            "level": "INFO",
+            "handlers": active_handlers,
+        },
+        "loggers": {
+            "uvicorn": {"level": "INFO", "handlers": [], "propagate": True},
+            "uvicorn.error": {"level": "INFO", "handlers": [], "propagate": True},
+            # HTTP request logging is owned by FastAPI middleware using structured ASGI paths.
+            "uvicorn.access": {"level": "WARNING", "handlers": [], "propagate": False},
+        },
+    }
 
 
-def bootstrap_runtime_environment(*, enable_file_logging: bool = True) -> None:
-    """Run Windows stdio, NVIDIA DLL path, and rotating file logging setup once."""
-    global _bootstrapped
-    if _bootstrapped:
-        return
-    _bootstrapped = True
-
-    # Under pythonw.exe (windowless), sys.stdout/sys.stderr are None; bind to devnull
-    # so Uvicorn's StreamHandler never crashes on None.isatty().
-    if sys.stdout is None:
-        sys.stdout = open(os.devnull, "w", encoding="utf-8")
-    if sys.stderr is None:
-        sys.stderr = open(os.devnull, "w", encoding="utf-8")
-
-    _configure_nvidia_dll_paths()
-
-    handlers: list[logging.Handler] = [logging.StreamHandler()]
-    if enable_file_logging:
-        LOG_DIR.mkdir(exist_ok=True)
-        file_handler = RotatingFileHandler(
-            LOG_FILE,
-            maxBytes=10 * 1024 * 1024,
-            backupCount=5,
-            encoding="utf-8",
-        )
-        handlers.insert(0, file_handler)
-
-    formatter = logging.Formatter("%(asctime)s [%(levelname)s] %(message)s")
-    for h in handlers:
-        h.setFormatter(formatter)
-
-    logging.basicConfig(level=logging.INFO, handlers=handlers, force=True)
-
-    for uv_logger_name in ("uvicorn", "uvicorn.error", "uvicorn.access"):
-        uv_logger = logging.getLogger(uv_logger_name)
-        uv_logger.handlers.clear()
-        uv_logger.filters.clear()
-        uv_logger.propagate = True
-        uv_logger.setLevel(logging.INFO)
-    logging.getLogger("uvicorn.access").addFilter(_QuietPollingAccessFilter())
+def configure_logging(*, log_file: Path | None) -> dict:
+    """Apply declarative logging configuration and return the dictConfig used."""
+    config = build_logging_config(log_file=log_file)
+    logging.config.dictConfig(config)
+    return config
 
 
 def create_cuda_model_loader():
@@ -198,7 +204,9 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
-        bootstrap_runtime_environment(enable_file_logging=enable_file_logging)
+        _configure_nvidia_dll_paths()
+        if enable_file_logging:
+            configure_logging(log_file=LOG_FILE)
         psutil.cpu_percent(interval=None)
         process.cpu_percent(interval=None)
         init_nvml()
@@ -214,6 +222,25 @@ def create_app(
     app = FastAPI(title="Live Tamil Captions", lifespan=lifespan)
     if STATIC_DIR.is_dir():
         app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+
+    @app.middleware("http")
+    async def log_http_requests(request: Request, call_next):
+        t0 = time.perf_counter()
+        response = await call_next(request)
+        if request.url.path not in QUIET_HTTP_PATHS:
+            elapsed_ms = (time.perf_counter() - t0) * 1000.0
+            client_host = request.client.host if request.client else "-"
+            query = f"?{request.url.query}" if request.url.query else ""
+            logger.info(
+                '%s - "%s %s%s" %d (%.1f ms)',
+                client_host,
+                request.method,
+                request.url.path,
+                query,
+                response.status_code,
+                elapsed_ms,
+            )
+        return response
 
     async def broadcast_status(status: str, model_id: str) -> None:
         if status == "switching":
@@ -411,7 +438,8 @@ app = create_app()
 
 
 if __name__ == "__main__":
-    bootstrap_runtime_environment(enable_file_logging=True)
+    _configure_nvidia_dll_paths()
+    log_cfg = configure_logging(log_file=LOG_FILE)
     cert_file = BASE_DIR / "cert.pem"
     key_file = BASE_DIR / "cert-key.pem"
     if not cert_file.exists() or not key_file.exists():
@@ -430,5 +458,6 @@ if __name__ == "__main__":
         ssl_keyfile=str(key_file),
         timeout_graceful_shutdown=2,
         log_level="info",
-        log_config=None,
+        log_config=log_cfg,
+        access_log=False,
     )

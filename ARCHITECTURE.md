@@ -18,7 +18,7 @@ flowchart LR
 
   subgraph Server["FastAPI / WebSocket Transport (server.py)"]
     Transport["HTTP Routes & /ws Loop"]
-    Bootstrap["bootstrap_runtime_environment()"]
+    Bootstrap["configure_logging()"]
     StatsPoll["psutil & NVML Telemetry"]
   end
 
@@ -69,7 +69,7 @@ Deep **module** owning `ModelRuntime`, single-GPU serialization, and **Operator*
 ### 3. Transport & Explicit Bootstrap (`server.py`)
 Thin FastAPI/Uvicorn transport **module** with **zero import-time side effects**.
 
-- `bootstrap_runtime_environment()` handles Windows `pythonw.exe` stdio guards, pip-installed NVIDIA CUDA/cuDNN DLL `PATH` wiring, and `10 MB × 5` rotating file logs (`logs/server.log`).
+- `configure_logging()` / `build_logging_config()` apply a standard `dictConfig` schema (`10 MB × 5` rotating `logs/server.log` + console when `sys.stderr` is present, safe under `pythonw.exe`).
 - `create_app()` mounts `/static`, wires HTTP routes and `/ws` (creating one `CaptionStream` per active **Session** and resetting **Sessions** during **Model** swaps), and polls concrete `psutil` / NVML host stats without a speculative single-**adapter** telemetry **seam**.
 
 ### 4. Browser Modules (`static/`, `index.html`, `stats.html`)

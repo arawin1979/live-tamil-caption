@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import importlib.util
 import logging
+import logging.config
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 
@@ -38,35 +41,24 @@ class TestServerHttpAndWebSocket(unittest.TestCase):
             app = create_app(runtime, enable_file_logging=False, enable_nvml=False)
 
             with TestClient(app) as client:
-                uv_access = logging.getLogger("uvicorn.access")
-                self.assertTrue(uv_access.propagate)
-                self.assertEqual(uv_access.handlers, [])
+                with self.assertLogs("live-tamil-caption", level="INFO") as logs:
+                    res_health = client.get("/health")
+                    self.assertEqual(res_health.status_code, 200)
+                    self.assertEqual(res_health.json(), {"status": "ok", "model_loaded": True})
 
-                def _make_access_record(path: str) -> logging.LogRecord:
-                    return logging.LogRecord(
-                        "uvicorn.access",
-                        logging.INFO,
-                        __file__,
-                        1,
-                        '%s - "%s %s HTTP/%s" %d',
-                        ("127.0.0.1:1234", "GET", path, "1.1", 200),
-                        None,
-                    )
+                    client.get("/api/stats")
+                    client.get("/api/logs?lines=10")
 
-                self.assertFalse(uv_access.filter(_make_access_record("/api/stats")))
-                self.assertFalse(uv_access.filter(_make_access_record("/api/logs?lines=40")))
-                self.assertFalse(uv_access.filter(_make_access_record("/health")))
-                self.assertTrue(uv_access.filter(_make_access_record("/stats")))
-                self.assertTrue(uv_access.filter(_make_access_record("/api/model")))
+                    res_models = client.get("/api/models")
+                    self.assertEqual(res_models.status_code, 200)
+                    self.assertEqual(res_models.json()["current_model"], "large-v3")
+                    self.assertFalse(res_models.json()["pure_tamil_words"])
 
-                res_health = client.get("/health")
-                self.assertEqual(res_health.status_code, 200)
-                self.assertEqual(res_health.json(), {"status": "ok", "model_loaded": True})
-
-                res_models = client.get("/api/models")
-                self.assertEqual(res_models.status_code, 200)
-                self.assertEqual(res_models.json()["current_model"], "large-v3")
-                self.assertFalse(res_models.json()["pure_tamil_words"])
+                joined_logs = "\n".join(logs.output)
+                self.assertIn("GET /api/models", joined_logs)
+                self.assertNotIn("GET /health", joined_logs)
+                self.assertNotIn("GET /api/stats", joined_logs)
+                self.assertNotIn("GET /api/logs", joined_logs)
 
                 res_pt = client.post("/api/pure-tamil", json={"enabled": True})
                 self.assertEqual(res_pt.status_code, 200)
@@ -106,6 +98,22 @@ class TestServerHttpAndWebSocket(unittest.TestCase):
 
                     cap_msg = ws.receive_json()
                     self.assertEqual(cap_msg, {"type": "caption", "text": "தமிழ் (medium)"})
+
+    def test_build_logging_config_omits_console_when_windowless(self) -> None:
+        from server import build_logging_config, configure_logging
+
+        with tempfile.TemporaryDirectory() as tmp:
+            log_file = Path(tmp) / "logs" / "server.log"
+            try:
+                with mock.patch.object(sys, "stderr", None):
+                    cfg = build_logging_config(log_file=log_file)
+                    self.assertNotIn("console", cfg["handlers"])
+                    self.assertIn("file", cfg["handlers"])
+                    self.assertEqual(cfg["loggers"]["uvicorn.access"]["level"], "WARNING")
+                    logging.config.dictConfig(cfg)
+            finally:
+                logging.shutdown()
+                configure_logging(log_file=None)
 
 
 if __name__ == "__main__":
