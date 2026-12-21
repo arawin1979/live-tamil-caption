@@ -221,12 +221,7 @@
         <div class="sub" id="metaLine">Connecting...</div>
       </div>
       <div class="actions">
-        <select class="btn" id="modelSelect" aria-label="Whisper model">
-          <option value="large-v3">large-v3 (Best Tamil)</option>
-          <option value="medium">medium (Cooler / Faster)</option>
-          <option value="large-v3-turbo">large-v3-turbo (Fastest)</option>
-          <option value="small">small (Ultra-light)</option>
-        </select>
+        <select class="btn" id="modelSelect" aria-label="Whisper model"></select>
         <button class="btn primary" id="applyModelBtn" type="button">Switch Model</button>
         <button class="btn" id="pauseBtn" type="button">Pause</button>
         <a class="btn" href="/">Open Captions</a>
@@ -311,6 +306,7 @@
     const modelSelect = document.getElementById("modelSelect");
     const applyModelBtn = document.getElementById("applyModelBtn");
     let currentServerModel = "";
+    let knownModelSignature = "";
 
     pauseBtn.addEventListener("click", () => {
       paused = !paused;
@@ -388,6 +384,25 @@
         const res = await fetch("/api/stats", { cache: "no-store" });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const d = await res.json();
+
+        const models = d.model.available_models || [];
+        const sig = models.map((m) => (typeof m === "string" ? m : m.id)).join(",");
+        if (sig && sig !== knownModelSignature) {
+          knownModelSignature = sig;
+          const prevVal = modelSelect.value;
+          modelSelect.innerHTML = "";
+          for (const m of models) {
+            const id = typeof m === "string" ? m : m.id;
+            const label = typeof m === "string" ? m : (m.label || m.id);
+            const opt = document.createElement("option");
+            opt.value = id;
+            opt.textContent = label;
+            modelSelect.appendChild(opt);
+          }
+          if (prevVal && models.some((m) => (typeof m === "string" ? m : m.id) === prevVal)) {
+            modelSelect.value = prevVal;
+          }
+        }
 
         if (d.model.name && d.model.name !== currentServerModel && !applyModelBtn.disabled) {
           currentServerModel = d.model.name;

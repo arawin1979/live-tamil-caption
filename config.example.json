@@ -1,0 +1,6 @@
+{
+  "model": "large-v3",
+  "pure_tamil_words": false,
+  "duplicate_suppress_seconds": 5.0,
+  "max_no_speech_prob": 0.75
+}

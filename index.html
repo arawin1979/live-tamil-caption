@@ -108,6 +108,11 @@
       background-color: var(--danger);
     }
 
+    .dot.loading {
+      background-color: #f59e0b;
+      box-shadow: 0 0 8px #f59e0b;
+    }
+
     .controls {
       display: flex;
       align-items: center;
@@ -115,7 +120,7 @@
       flex-wrap: wrap;
     }
 
-    button {
+    button, select.control-select {
       appearance: none;
       border: 1px solid var(--border);
       background-color: var(--surface-hover);
@@ -127,6 +132,44 @@
       border-radius: 10px;
       cursor: pointer;
       transition: transform 0.08s ease, background-color 0.15s ease;
+    }
+
+    select.control-select {
+      max-width: 210px;
+      text-overflow: ellipsis;
+    }
+
+    button:disabled, select.control-select:disabled {
+      opacity: 0.6;
+      cursor: not-allowed;
+    }
+
+    #settingsBtn[aria-expanded="true"] {
+      border-color: var(--accent);
+    }
+
+    .settings-panel {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 12px;
+      flex-wrap: wrap;
+      padding: 10px 16px;
+      background-color: var(--surface);
+      border-bottom: 1px solid var(--border);
+      flex-shrink: 0;
+    }
+
+    .settings-panel[hidden] {
+      display: none;
+    }
+
+    .settings-label {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 14px;
+      color: var(--muted);
     }
 
     button:active {
@@ -198,9 +241,18 @@
         <button id="fontDownBtn" type="button" aria-label="Decrease font size">A-</button>
         <button id="fontUpBtn" type="button" aria-label="Increase font size">A+</button>
         <button id="clearBtn" type="button">Clear</button>
+        <button id="settingsBtn" type="button" aria-label="Operator settings" aria-expanded="false">⚙</button>
         <button id="toggleBtn" class="primary" type="button">Start</button>
       </div>
     </header>
+
+    <div id="settingsPanel" class="settings-panel" hidden>
+      <label class="settings-label" for="modelSelect">
+        <span>Model:</span>
+        <select id="modelSelect" class="control-select" aria-label="Speech model"></select>
+      </label>
+      <button id="pureTamilBtn" type="button" aria-label="Toggle Pure-Tamil words">Pure-Tamil words: Off</button>
+    </div>
 
     <main id="captions">
       <div id="placeholder" class="placeholder">
@@ -224,6 +276,10 @@
     const themeBtn = document.getElementById("themeBtn");
     const fontDownBtn = document.getElementById("fontDownBtn");
     const fontUpBtn = document.getElementById("fontUpBtn");
+    const settingsBtn = document.getElementById("settingsBtn");
+    const settingsPanel = document.getElementById("settingsPanel");
+    const modelSelect = document.getElementById("modelSelect");
+    const pureTamilBtn = document.getElementById("pureTamilBtn");
 
     const THEMES = [
       { id: "cinema-yellow", label: "Yellow" },
@@ -259,11 +315,56 @@
     let sourceNode = null;
     let processorNode = null;
     let wakeLock = null;
+    let activeModelId = "";
+    let isSwitchingModel = false;
+    let pureTamilEnabled = false;
+
+    function updatePureTamilButton() {
+      pureTamilBtn.textContent = `Pure-Tamil words: ${pureTamilEnabled ? "On" : "Off"}`;
+    }
 
     function setStatus(text, state = "idle") {
       statusText.textContent = text;
-      statusDot.className = "dot" + (state === "live" ? " live" : state === "error" ? " error" : "");
+      statusDot.className =
+        "dot" +
+        (state === "live"
+          ? " live"
+          : state === "error"
+          ? " error"
+          : state === "loading"
+          ? " loading"
+          : "");
     }
+
+    async function loadModels() {
+      try {
+        const res = await fetch("/api/models", { cache: "no-store" });
+        if (!res.ok) return;
+        const data = await res.json();
+        modelSelect.innerHTML = "";
+        for (const m of data.models || []) {
+          const opt = document.createElement("option");
+          opt.value = m.id;
+          opt.textContent = m.label || m.id;
+          modelSelect.appendChild(opt);
+        }
+        if (data.current) {
+          activeModelId = data.current;
+          modelSelect.value = data.current;
+        }
+        if (typeof data.pure_tamil_words === "boolean") {
+          pureTamilEnabled = data.pure_tamil_words;
+          updatePureTamilButton();
+        }
+        if (data.switching) {
+          isSwitchingModel = true;
+          modelSelect.disabled = true;
+          setStatus("Switching model...", "loading");
+        }
+      } catch (_err) {}
+    }
+
+    loadModels();
 
     function updateFontSize(delta) {
       fontSize = Math.min(MAX_FONT_PX, Math.max(MIN_FONT_PX, fontSize + delta));
@@ -375,7 +476,7 @@
           processorNode = audioCtx.createScriptProcessor(4096, 1, 1);
 
           processorNode.onaudioprocess = (event) => {
-            if (!isRunning || !ws || ws.readyState !== WebSocket.OPEN) return;
+            if (!isRunning || isSwitchingModel || !ws || ws.readyState !== WebSocket.OPEN) return;
             const input = event.inputBuffer.getChannelData(0);
             const pcm16 = downsampleToInt16(input, audioCtx.sampleRate, TARGET_SAMPLE_RATE);
             if (pcm16.length > 0) {
@@ -392,6 +493,24 @@
             const msg = JSON.parse(event.data);
             if (msg.type === "caption" && msg.text) {
               appendCaption(msg.text);
+            } else if (msg.type === "status") {
+              if (msg.status === "switching") {
+                isSwitchingModel = true;
+                modelSelect.disabled = true;
+                setStatus(`Switching to ${msg.model || "model"}...`, "loading");
+              } else if (msg.status === "ready") {
+                isSwitchingModel = false;
+                modelSelect.disabled = false;
+                if (msg.model) {
+                  activeModelId = msg.model;
+                  modelSelect.value = msg.model;
+                }
+                setStatus(isRunning ? "Listening (ta)" : "Idle", isRunning ? "live" : "idle");
+              } else if (msg.status === "error") {
+                isSwitchingModel = false;
+                modelSelect.disabled = false;
+                setStatus("Model load error", "error");
+              }
             }
           } catch (_err) {}
         };
@@ -460,6 +579,60 @@
     themeBtn.addEventListener("click", () => applyTheme(themeIndex + 1));
     fontDownBtn.addEventListener("click", () => updateFontSize(-4));
     fontUpBtn.addEventListener("click", () => updateFontSize(4));
+
+    settingsBtn.addEventListener("click", () => {
+      const nextHidden = !settingsPanel.hidden;
+      settingsPanel.hidden = nextHidden;
+      settingsBtn.setAttribute("aria-expanded", String(!nextHidden));
+    });
+
+    pureTamilBtn.addEventListener("click", async () => {
+      pureTamilBtn.disabled = true;
+      try {
+        const res = await fetch("/api/pure-tamil", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ enabled: !pureTamilEnabled }),
+        });
+        if (res.ok) {
+          const data = await res.json();
+          pureTamilEnabled = Boolean(data.pure_tamil_words);
+          updatePureTamilButton();
+        }
+      } catch (_err) {
+      } finally {
+        pureTamilBtn.disabled = false;
+      }
+    });
+
+    modelSelect.addEventListener("change", async () => {
+      const targetModel = modelSelect.value;
+      if (!targetModel || targetModel === activeModelId) return;
+      isSwitchingModel = true;
+      modelSelect.disabled = true;
+      setStatus(`Switching to ${targetModel}...`, "loading");
+      try {
+        const res = await fetch("/api/model", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ model: targetModel }),
+        });
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({}));
+          throw new Error(err.detail || `HTTP ${res.status}`);
+        }
+        activeModelId = targetModel;
+        setStatus(isRunning ? "Listening (ta)" : "Idle", isRunning ? "live" : "idle");
+      } catch (err) {
+        if (activeModelId) {
+          modelSelect.value = activeModelId;
+        }
+        setStatus(`Switch failed: ${err.message}`, "error");
+      } finally {
+        isSwitchingModel = false;
+        modelSelect.disabled = false;
+      }
+    });
   </script>
 </body>
 </html>
