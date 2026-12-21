@@ -1,0 +1,137 @@
+"""Unit tests for ModelRuntime: 4 GB VRAM unload-before-load, rollback, concurrency, and config."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+import numpy as np
+
+from caption_pipeline import PendingChunk, TranscriptSegment
+from model_runtime import (
+    ModelRuntime,
+    ModelSwitchConflictError,
+    ModelSwitchFailedError,
+    UnsupportedModelError,
+)
+
+
+class TestModelRuntime(unittest.IsolatedAsyncioTestCase):
+    async def test_unload_before_load_and_config_persistence(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cfg_path = root / "config.json"
+            cfg_path.write_text(
+                json.dumps({"model": "large-v3", "tanglish_cleanup": True}),
+                encoding="utf-8",
+            )
+            pt_path = root / "pure_tamil_words.json"
+            pt_path.write_text(json.dumps({"ஹாஸ்பிடல்": "மருத்துவமனை"}), encoding="utf-8")
+
+            loaded_models: list[str] = []
+
+            def fake_loader(source: str, _device: str, _compute: str):
+                # Invariant: no previous transcriber may remain alive when loading a new one
+                self.assertIsNone(runtime._transcriber)
+                loaded_models.append(source)
+                return lambda _audio: [TranscriptSegment(f"from-{source}")]
+
+            runtime = ModelRuntime(
+                config_path=cfg_path,
+                pure_tamil_path=pt_path,
+                model_loader=fake_loader,
+            )
+            await runtime.start()
+            try:
+                self.assertEqual(loaded_models, ["large-v3"])
+                statuses: list[tuple[str, str]] = []
+
+                async def on_status(status: str, model_id: str) -> None:
+                    statuses.append((status, model_id))
+
+                snap = await runtime.switch_model("medium", on_status_change=on_status)
+                self.assertEqual(snap["current_model"], "medium")
+                self.assertEqual(loaded_models, ["large-v3", "medium"])
+                self.assertEqual(statuses, [("switching", "medium"), ("ready", "medium")])
+
+                snap2 = runtime.set_pure_tamil_words(True)
+                self.assertTrue(snap2["pure_tamil_words"])
+
+                saved = json.loads(cfg_path.read_text(encoding="utf-8"))
+                self.assertEqual(saved["model"], "medium")
+                self.assertTrue(saved["pure_tamil_words"])
+                self.assertNotIn("tanglish_cleanup", saved)
+            finally:
+                runtime.shutdown()
+
+    async def test_rollback_on_switch_failure_keeps_captions_alive(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cfg_path = root / "config.json"
+            pt_path = root / "pure_tamil_words.json"
+
+            def failing_medium_loader(source: str, _device: str, _compute: str):
+                if source == "medium":
+                    raise OSError("Simulated Hub timeout")
+                return lambda _audio: [TranscriptSegment("வணக்கம் நண்பா")]
+
+            runtime = ModelRuntime(
+                config_path=cfg_path,
+                pure_tamil_path=pt_path,
+                model_loader=failing_medium_loader,
+            )
+            await runtime.start()
+            try:
+                with self.assertRaises(ModelSwitchFailedError):
+                    await runtime.switch_model("medium")
+
+                snap = runtime.operator_snapshot()
+                self.assertEqual(snap["current_model"], "large-v3")
+                self.assertFalse(snap["switching"])
+                self.assertTrue(snap["model_loaded"])
+
+                pending = PendingChunk(
+                    audio=np.full(1600, 0.05, dtype=np.float32),
+                    previous_text="",
+                    reset_previous_after=True,
+                    epoch=0,
+                )
+                outcome = await runtime.transcribe(pending)
+                self.assertEqual(outcome.caption, "வணக்கம் நண்பா")
+            finally:
+                runtime.shutdown()
+
+    async def test_concurrent_switch_conflict_and_unsupported_model(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+
+            def slow_loader(source: str, _device: str, _compute: str):
+                if source == "small":
+                    time.sleep(0.15)
+                return lambda _audio: []
+
+            runtime = ModelRuntime(
+                config_path=root / "config.json",
+                pure_tamil_path=root / "pure_tamil_words.json",
+                model_loader=slow_loader,
+            )
+            await runtime.start()
+            try:
+                with self.assertRaises(UnsupportedModelError):
+                    await runtime.switch_model("tamil-medium")
+
+                first_task = asyncio.create_task(runtime.switch_model("small"))
+                await asyncio.sleep(0.03)
+                with self.assertRaises(ModelSwitchConflictError):
+                    await runtime.switch_model("medium")
+                await first_task
+            finally:
+                runtime.shutdown()
+
+
+if __name__ == "__main__":
+    unittest.main()

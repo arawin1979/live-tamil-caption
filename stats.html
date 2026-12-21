@@ -295,7 +295,9 @@
     </details>
   </div>
 
-  <script>
+  <script type="module">
+    import { createOperatorController } from "/static/operator_controls.js";
+
     const MAX_POINTS = 40;
     const cpuHistory = [];
     const gpuHistory = [];
@@ -305,40 +307,23 @@
     const pauseBtn = document.getElementById("pauseBtn");
     const modelSelect = document.getElementById("modelSelect");
     const applyModelBtn = document.getElementById("applyModelBtn");
-    let currentServerModel = "";
-    let knownModelSignature = "";
 
     pauseBtn.addEventListener("click", () => {
       paused = !paused;
       pauseBtn.textContent = paused ? "Resume" : "Pause";
     });
 
-    applyModelBtn.addEventListener("click", async () => {
-      const targetModel = modelSelect.value;
-      applyModelBtn.disabled = true;
-      modelSelect.disabled = true;
-      applyModelBtn.textContent = "Switching...";
-      document.getElementById("metaLine").textContent =
-        `Switching to '${targetModel}' (first use downloads weights)...`;
-      try {
-        const res = await fetch("/api/model", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ model: targetModel }),
-        });
-        if (!res.ok) {
-          const err = await res.json().catch(() => ({}));
-          throw new Error(err.detail || `HTTP ${res.status}`);
-        }
-        currentServerModel = targetModel;
-        await pollStats();
-      } catch (err) {
-        document.getElementById("metaLine").textContent = `Model switch failed: ${err.message}`;
-      } finally {
-        applyModelBtn.disabled = false;
-        modelSelect.disabled = false;
-        applyModelBtn.textContent = "Switch Model";
-      }
+    const operatorController = createOperatorController({
+      selectEl: modelSelect,
+      switchBtnEl: applyModelBtn,
+      onSwitchStart: (targetModel) => {
+        document.getElementById("metaLine").textContent =
+          `Switching to '${targetModel}' (first use downloads weights)...`;
+      },
+      onSwitchEnd: () => pollStats(),
+      onSwitchError: (message) => {
+        document.getElementById("metaLine").textContent = `Model switch failed: ${message}`;
+      },
     });
 
     function setBar(el, pct) {
@@ -385,29 +370,7 @@
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const d = await res.json();
 
-        const models = d.model.available_models || [];
-        const sig = models.map((m) => (typeof m === "string" ? m : m.id)).join(",");
-        if (sig && sig !== knownModelSignature) {
-          knownModelSignature = sig;
-          const prevVal = modelSelect.value;
-          modelSelect.innerHTML = "";
-          for (const m of models) {
-            const id = typeof m === "string" ? m : m.id;
-            const label = typeof m === "string" ? m : (m.label || m.id);
-            const opt = document.createElement("option");
-            opt.value = id;
-            opt.textContent = label;
-            modelSelect.appendChild(opt);
-          }
-          if (prevVal && models.some((m) => (typeof m === "string" ? m : m.id) === prevVal)) {
-            modelSelect.value = prevVal;
-          }
-        }
-
-        if (d.model.name && d.model.name !== currentServerModel && !applyModelBtn.disabled) {
-          currentServerModel = d.model.name;
-          modelSelect.value = d.model.name;
-        }
+        operatorController.applySnapshot(d.operator || d.model);
 
         document.getElementById("metaLine").textContent =
           `Model: ${d.model.name} (${d.model.compute_type})${d.model.switching ? " [switching...]" : ""} | Uptime: ${formatUptime(d.uptime_seconds)}`;

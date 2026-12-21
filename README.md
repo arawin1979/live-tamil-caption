@@ -13,7 +13,7 @@ Self-hosted, real-time Tamil (`ta`) live-captioning web server powered by **Fast
    ```powershell
    .\setup.ps1
    ```
-   This creates `.venv`, installs `fastapi`, `uvicorn[standard]`, `faster-whisper`, `numpy`, `nvidia-cublas-cu12`, and `nvidia-cudnn-cu12==9.*`, configures NVIDIA DLL paths, verifies CUDA GPU detection, and generates `cert.pem` / `cert-key.pem` if `mkcert` is installed.
+   This creates `.venv`, installs dependencies from `requirements.txt` (including `fastapi`, `uvicorn[standard]`, `faster-whisper`, `numpy`, `psutil`, `nvidia-ml-py`, and CUDA/cuDNN wheels), configures NVIDIA DLL paths, verifies CUDA GPU detection, and generates `cert.pem` / `cert-key.pem` if `mkcert` is installed.
 
 2. If `mkcert` is not installed yet:
    ```powershell
@@ -64,3 +64,10 @@ See [GLOSSARY.md](GLOSSARY.md) for project terminology and the [adr/](adr/) fold
 - [0001: Whisper Model Selection, Hallucination Guards, and Latency Tuning](adr/0001-model-and-latency-tuning.md)
 - [0002: iPad TV-Distance Readability and Performance Monitoring](adr/0002-ipad-readability-and-monitoring.md)
 - [0003: Keep Whisper large-v3 over Tamil Fine-Tuned Medium for TV Audio](adr/0003-keep-large-v3-over-tamil-finetune.md)
+
+## Running Tests
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest discover -s tests -v
+node --test tests/operator_controls.test.mjs
+```

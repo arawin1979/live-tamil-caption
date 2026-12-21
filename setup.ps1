@@ -19,7 +19,7 @@ $VenvPip = Join-Path $ProjectRoot ".venv\Scripts\pip.exe"
 # 2. Upgrade pip and install dependencies
 Write-Host "[2/5] Installing Python dependencies..."
 & $VenvPython -m pip install --upgrade pip
-& $VenvPip install fastapi "uvicorn[standard]" faster-whisper numpy nvidia-cublas-cu12 "nvidia-cudnn-cu12==9.*" psutil nvidia-ml-py
+& $VenvPip install -r (Join-Path $ProjectRoot "requirements.txt")
 
 # 3. Configure PATH for pip-installed NVIDIA CUDA/cuDNN DLLs
 Write-Host "[3/5] Configuring PATH for NVIDIA CUDA/cuDNN DLLs..."

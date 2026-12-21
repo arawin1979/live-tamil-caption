@@ -262,7 +262,10 @@
     </main>
   </div>
 
-  <script>
+  <script type="module">
+    import { downsampleToInt16 } from "/static/audio_pcm.js";
+    import { createOperatorController } from "/static/operator_controls.js";
+
     const TARGET_SAMPLE_RATE = 16000;
     const MIN_FONT_PX = 18;
     const MAX_FONT_PX = 72;
@@ -315,13 +318,6 @@
     let sourceNode = null;
     let processorNode = null;
     let wakeLock = null;
-    let activeModelId = "";
-    let isSwitchingModel = false;
-    let pureTamilEnabled = false;
-
-    function updatePureTamilButton() {
-      pureTamilBtn.textContent = `Pure-Tamil words: ${pureTamilEnabled ? "On" : "Off"}`;
-    }
 
     function setStatus(text, state = "idle") {
       statusText.textContent = text;
@@ -336,35 +332,21 @@
           : "");
     }
 
-    async function loadModels() {
-      try {
-        const res = await fetch("/api/models", { cache: "no-store" });
-        if (!res.ok) return;
-        const data = await res.json();
-        modelSelect.innerHTML = "";
-        for (const m of data.models || []) {
-          const opt = document.createElement("option");
-          opt.value = m.id;
-          opt.textContent = m.label || m.id;
-          modelSelect.appendChild(opt);
-        }
-        if (data.current) {
-          activeModelId = data.current;
-          modelSelect.value = data.current;
-        }
-        if (typeof data.pure_tamil_words === "boolean") {
-          pureTamilEnabled = data.pure_tamil_words;
-          updatePureTamilButton();
-        }
-        if (data.switching) {
-          isSwitchingModel = true;
-          modelSelect.disabled = true;
-          setStatus("Switching model...", "loading");
-        }
-      } catch (_err) {}
-    }
+    const operatorController = createOperatorController({
+      selectEl: modelSelect,
+      pureTamilBtnEl: pureTamilBtn,
+      onSwitchStart: (targetModel) => {
+        setStatus(`Switching to ${targetModel}...`, "loading");
+      },
+      onSwitchEnd: () => {
+        setStatus(isRunning ? "Listening (ta)" : "Idle", isRunning ? "live" : "idle");
+      },
+      onSwitchError: (message) => {
+        setStatus(`Switch failed: ${message}`, "error");
+      },
+    });
 
-    loadModels();
+    operatorController.refresh().catch(() => {});
 
     function updateFontSize(delta) {
       fontSize = Math.min(MAX_FONT_PX, Math.max(MIN_FONT_PX, fontSize + delta));
@@ -381,35 +363,6 @@
       line.textContent = text;
       captionsEl.appendChild(line);
       captionsEl.scrollTop = captionsEl.scrollHeight;
-    }
-
-    // Downsample from device sampleRate to 16kHz Int16 PCM using boxcar averaging
-    function downsampleToInt16(float32Buffer, inputRate, outputRate) {
-      if (inputRate === outputRate) {
-        const out = new Int16Array(float32Buffer.length);
-        for (let i = 0; i < float32Buffer.length; i++) {
-          const s = Math.max(-1, Math.min(1, float32Buffer[i]));
-          out[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
-        }
-        return out;
-      }
-
-      const ratio = inputRate / outputRate;
-      const newLength = Math.floor(float32Buffer.length / ratio);
-      const out = new Int16Array(newLength);
-      for (let i = 0; i < newLength; i++) {
-        const start = Math.floor(i * ratio);
-        const end = Math.min(Math.floor((i + 1) * ratio), float32Buffer.length);
-        let sum = 0;
-        let count = 0;
-        for (let j = start; j < end; j++) {
-          sum += float32Buffer[j];
-          count++;
-        }
-        const sample = Math.max(-1, Math.min(1, count > 0 ? sum / count : 0));
-        out[i] = sample < 0 ? sample * 0x8000 : sample * 0x7fff;
-      }
-      return out;
     }
 
     async function requestWakeLock() {
@@ -476,7 +429,7 @@
           processorNode = audioCtx.createScriptProcessor(4096, 1, 1);
 
           processorNode.onaudioprocess = (event) => {
-            if (!isRunning || isSwitchingModel || !ws || ws.readyState !== WebSocket.OPEN) return;
+            if (!isRunning || operatorController.isSwitching() || !ws || ws.readyState !== WebSocket.OPEN) return;
             const input = event.inputBuffer.getChannelData(0);
             const pcm16 = downsampleToInt16(input, audioCtx.sampleRate, TARGET_SAMPLE_RATE);
             if (pcm16.length > 0) {
@@ -494,21 +447,14 @@
             if (msg.type === "caption" && msg.text) {
               appendCaption(msg.text);
             } else if (msg.type === "status") {
+              if (msg.operator) {
+                operatorController.applySnapshot(msg.operator);
+              }
               if (msg.status === "switching") {
-                isSwitchingModel = true;
-                modelSelect.disabled = true;
                 setStatus(`Switching to ${msg.model || "model"}...`, "loading");
               } else if (msg.status === "ready") {
-                isSwitchingModel = false;
-                modelSelect.disabled = false;
-                if (msg.model) {
-                  activeModelId = msg.model;
-                  modelSelect.value = msg.model;
-                }
                 setStatus(isRunning ? "Listening (ta)" : "Idle", isRunning ? "live" : "idle");
               } else if (msg.status === "error") {
-                isSwitchingModel = false;
-                modelSelect.disabled = false;
                 setStatus("Model load error", "error");
               }
             }
@@ -584,53 +530,8 @@
       const nextHidden = !settingsPanel.hidden;
       settingsPanel.hidden = nextHidden;
       settingsBtn.setAttribute("aria-expanded", String(!nextHidden));
-    });
-
-    pureTamilBtn.addEventListener("click", async () => {
-      pureTamilBtn.disabled = true;
-      try {
-        const res = await fetch("/api/pure-tamil", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ enabled: !pureTamilEnabled }),
-        });
-        if (res.ok) {
-          const data = await res.json();
-          pureTamilEnabled = Boolean(data.pure_tamil_words);
-          updatePureTamilButton();
-        }
-      } catch (_err) {
-      } finally {
-        pureTamilBtn.disabled = false;
-      }
-    });
-
-    modelSelect.addEventListener("change", async () => {
-      const targetModel = modelSelect.value;
-      if (!targetModel || targetModel === activeModelId) return;
-      isSwitchingModel = true;
-      modelSelect.disabled = true;
-      setStatus(`Switching to ${targetModel}...`, "loading");
-      try {
-        const res = await fetch("/api/model", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ model: targetModel }),
-        });
-        if (!res.ok) {
-          const err = await res.json().catch(() => ({}));
-          throw new Error(err.detail || `HTTP ${res.status}`);
-        }
-        activeModelId = targetModel;
-        setStatus(isRunning ? "Listening (ta)" : "Idle", isRunning ? "live" : "idle");
-      } catch (err) {
-        if (activeModelId) {
-          modelSelect.value = activeModelId;
-        }
-        setStatus(`Switch failed: ${err.message}`, "error");
-      } finally {
-        isSwitchingModel = false;
-        modelSelect.disabled = false;
+      if (!nextHidden && !ws) {
+        operatorController.refresh().catch(() => {});
       }
     });
   </script>
