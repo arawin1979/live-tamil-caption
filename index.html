@@ -332,6 +332,7 @@
           : "");
     }
 
+    // Shared Operator controller drives the ⚙ settings drawer (instant switch on dropdown change).
     const operatorController = createOperatorController({
       selectEl: modelSelect,
       pureTamilBtnEl: pureTamilBtn,
@@ -400,6 +401,7 @@
         await requestWakeLock();
 
         mediaStream = await navigator.mediaDevices.getUserMedia({
+          // Disable browser noise/echo filters so distant TV speaker dialogue isn't stripped out.
           audio: {
             channelCount: 1,
             echoCancellation: false,
@@ -429,6 +431,7 @@
           processorNode = audioCtx.createScriptProcessor(4096, 1, 1);
 
           processorNode.onaudioprocess = (event) => {
+            // Pause outgoing PCM frames while the server is hot-swapping Models in VRAM.
             if (!isRunning || operatorController.isSwitching() || !ws || ws.readyState !== WebSocket.OPEN) return;
             const input = event.inputBuffer.getChannelData(0);
             const pcm16 = downsampleToInt16(input, audioCtx.sampleRate, TARGET_SAMPLE_RATE);
@@ -447,6 +450,7 @@
             if (msg.type === "caption" && msg.text) {
               appendCaption(msg.text);
             } else if (msg.type === "status") {
+              // Sync local Operator controls when a Model switch or setting change happens on another page.
               if (msg.operator) {
                 operatorController.applySnapshot(msg.operator);
               }
@@ -530,6 +534,7 @@
       const nextHidden = !settingsPanel.hidden;
       settingsPanel.hidden = nextHidden;
       settingsBtn.setAttribute("aria-expanded", String(!nextHidden));
+      // Refresh active Model state when opening the drawer while idle (no WebSocket open).
       if (!nextHidden && !ws) {
         operatorController.refresh().catch(() => {});
       }

@@ -313,6 +313,7 @@
       pauseBtn.textContent = paused ? "Resume" : "Pause";
     });
 
+    // Shared Operator controller in explicit-button mode (locks automatically during remote switches).
     const operatorController = createOperatorController({
       selectEl: modelSelect,
       switchBtnEl: applyModelBtn,
@@ -370,6 +371,7 @@
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const d = await res.json();
 
+        // Sync dropdown options, active Model, and switching lock from the 2-second stats poll.
         operatorController.applySnapshot(d.operator || d.model);
 
         document.getElementById("metaLine").textContent =
@@ -418,6 +420,7 @@
         document.getElementById("metaLine").textContent = `Stats error: ${err.message}`;
       }
 
+      // Tail server logs only while the collapsible log drawer is open.
       const logDetails = document.getElementById("logDetails");
       if (logDetails.open) {
         try {

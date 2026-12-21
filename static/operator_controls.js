@@ -16,11 +16,13 @@ export function createOperatorController({
   let catalogSignature = "";
   let localRequestInFlight = false;
 
+  // Sync disabled states and button labels with current switching/Pure-Tamil flags.
   function renderControls() {
     if (selectEl) {
       selectEl.disabled = switching;
     }
-    if (switchBtnEl) {
+    // Bind explicit button mode (stats.html) or instant-on-change mode (index.html).
+  if (switchBtnEl) {
       switchBtnEl.disabled = switching;
       switchBtnEl.textContent = switching ? "Switching..." : "Switch Model";
     }
@@ -32,6 +34,7 @@ export function createOperatorController({
   function applySnapshot(snap) {
     if (!snap || typeof snap !== "object") return;
 
+    // Rebuild <option> nodes only when the catalog changes so open dropdown focus isn't lost.
     const list = snap.models || snap.available_models || [];
     const sig = list.map((m) => (typeof m === "string" ? m : m.id)).join(",");
     if (selectEl && sig && sig !== catalogSignature) {
@@ -57,8 +60,10 @@ export function createOperatorController({
       activeModel = serverModel;
     }
 
+    // Lock controls during both locally initiated requests and cross-page switches.
     switching = Boolean(snap.switching) || localRequestInFlight;
 
+    // In instant-switch mode (no Switch button) or after a remote change, keep dropdown aligned with server.
     if (selectEl && serverModel && (serverChanged || !switchBtnEl || !selectEl.value)) {
       selectEl.value = serverModel;
     }
@@ -70,6 +75,7 @@ export function createOperatorController({
     renderControls();
   }
 
+  // Fetch canonical Operator state from the server (used on load and when opening idle settings).
   async function refresh() {
     const res = await fetchImpl("/api/models", { cache: "no-store" });
     if (!res.ok) {
@@ -82,6 +88,7 @@ export function createOperatorController({
 
   async function switchModel(targetModel = selectEl ? selectEl.value : "") {
     if (!targetModel) return;
+    // Skip no-op changes in instant-switch mode while still allowing explicit Switch button retries.
     if (!switchBtnEl && targetModel === activeModel) return;
 
     localRequestInFlight = true;
@@ -113,6 +120,7 @@ export function createOperatorController({
         await onSwitchEnd(nextModel);
       }
     } catch (err) {
+      // Revert dropdown to the active server Model if the hot-swap fails.
       if (selectEl && activeModel) {
         selectEl.value = activeModel;
       }
@@ -126,6 +134,7 @@ export function createOperatorController({
     }
   }
 
+  // Toggle optional Pure-Tamil loanword replacement and persist via /api/pure-tamil.
   async function togglePureTamil() {
     if (pureTamilBtnEl) {
       pureTamilBtnEl.disabled = true;
@@ -153,6 +162,7 @@ export function createOperatorController({
     }
   }
 
+  // Bind explicit button mode (stats.html) or instant-on-change mode (index.html).
   if (switchBtnEl) {
     switchBtnEl.addEventListener("click", () => {
       switchModel();

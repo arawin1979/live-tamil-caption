@@ -1,30 +1,28 @@
-# Project Specification: Real-Time Tamil Live Captions (Windows + iPad)
+# Project Context: Real-Time Tamil Live Captions (Windows + iPad)
 
 ## Goal
-Build a self-hosted, real-time Tamil live-captioning web server on Windows 11 (NVIDIA RTX 3050 4GB GPU) that streams live Tamil dialogue from an iPad Safari client over local HTTPS/WSS.
+Self-hosted, real-time Tamil live-captioning web server on Windows 11 (NVIDIA RTX 3050 4 GB VRAM) streaming live Tamil TV dialogue from an iPad Safari **Viewer** over local HTTPS/WSS.
 
 ## Hardware & Environment
 - Host OS: Windows 11
-- GPU: NVIDIA GeForce RTX 3050 (4GB VRAM)
+- GPU: NVIDIA GeForce RTX 3050 (4 GB VRAM)
 - Client: iPad Safari on local LAN
 - Language: Tamil (`ta`)
 
-## Architecture & Tech Stack
-1. **Backend (`server.py`):**
-   - Framework: Python 3.11+, FastAPI, Uvicorn (`ssl_certfile="cert.pem"`, `ssl_keyfile="cert-key.pem"`, port `8443`, host `0.0.0.0`).
-   - Inference: `faster-whisper` using model `large-v3-turbo`, `device="cuda"`, `compute_type="int8_float16"`.
-   - Audio Pipeline: Accept 16kHz 16-bit mono PCM binary chunks over `/ws`. Maintain a rolling float32 buffer (`WINDOW_SECONDS = 3.0`, `OVERLAP_SECONDS = 0.6`, `MAX_BUFFER_SECONDS = 8.0`). Run transcription inside a `ThreadPoolExecutor` so the async event loop never blocks. Enable Silero VAD (`vad_filter=True`, `min_silence_duration_ms=400`, `beam_size=1`, `condition_on_previous_text=False`).
-   - Serve `index.html` at `GET /`.
-
-2. **Frontend (`index.html`):**
-   - Single-file dark-mode UI (`#0b0d10` background, high-contrast Tamil text with `Noto Sans Tamil` / system font, `A-` / `A+` font controls, `Clear`, and `Start/Stop` toggle).
-   - Audio Capture: `navigator.mediaDevices.getUserMedia` with `channelCount: 1`, `echoCancellation: false`, `noiseSuppression: false`, `autoGainControl: true` (critical so Safari does not filter out distant TV speaker audio). Downsample `AudioContext` sample rate to 16kHz mono Int16 PCM and stream over `wss://<host>/ws`.
-   - Screen Wake Lock: Request `navigator.wakeLock.request("screen")` while streaming so the iPad does not sleep during TV shows.
-
-3. **Security & Repo Hygiene (`.gitignore`):**
-   - Ignore `.venv/`, `__pycache__/`, `cert.pem`, `cert-key.pem`, and downloaded model caches so local TLS private keys are never committed to Git.
-
-## Setup & Verification Requirements
-- Provide a PowerShell setup script (`setup.ps1`) that creates `.venv`, installs `fastapi`, `uvicorn[standard]`, `faster-whisper`, `numpy`, `nvidia-cublas-cu12`, and `nvidia-cudnn-cu12==9.*`, and configures `PATH` for the pip NVIDIA DLL directories.
-- Generate local TLS certs (`cert.pem`, `cert-key.pem`) using `mkcert` for the machine's LAN IP and `localhost`.
-- Verify CUDA availability (`ctranslate2.get_cuda_device_count() >= 1`) and confirm `server.py` starts cleanly.
+## Architecture & Module Layout
+See [ARCHITECTURE.md](../ARCHITECTURE.md), [GLOSSARY.md](../GLOSSARY.md), and [adr/](../adr/) for full details.
+1. **Streaming Pipeline (`caption_pipeline.py`):**
+   - Pure stdlib + `numpy` **module** (`CaptionStream`, `transcribe_chunk()`, `repair_caption()`).
+   - `16 kHz` mono PCM16 input, `WINDOW_SECONDS = 3.0`, `MIN_FLUSH_SECONDS = 0.9`, `SILENCE_FLUSH_SECONDS = 0.38`, `OVERLAP_SECONDS = 0.5`, `MAX_BUFFER_SECONDS = 8.0`, `SPEECH_RMS_THRESHOLD = 0.006`, `SILENCE_GATE_RMS = 0.003`.
+   - Always-on **Repetition collapse** and **Overlap trim**, optional **Pure-Tamil words**, `no_speech_prob <= max_no_speech_prob` (`0.75`), and `5.0s` duplicate suppression.
+2. **Model Runtime & Operator Store (`model_runtime.py`):**
+   - `ModelRuntime` serializes CUDA inference and `Model` swaps on `ThreadPoolExecutor(max_workers=1)`, enforces unload-before-load + rollback on failure, and persists `config.json` (`large-v3`, `int8_float16` default) and `pure_tamil_words.json`.
+3. **Transport & Bootstrap (`server.py`):**
+   - FastAPI/Uvicorn (`cert.pem`, `cert-key.pem`, port `8443`), explicit `bootstrap_runtime_environment()`, `/static` mount, HTTP/WS endpoints, and `psutil`/NVML stats.
+4. **Frontend (`index.html`, `stats.html`, `static/`):**
+   - `index.html`: TV-distance **Viewer** UI (themes, `A-`/`A+`, `Clear`, `Start/Stop`, Screen Wake Lock) + closed-by-default `⚙` **Operator** drawer.
+   - `stats.html`: Performance monitor (`/stats`) with live CPU/RAM/GPU/VRAM/latency charts and log viewer.
+   - `static/audio_pcm.js` & `static/operator_controls.js`: Shared zero-build ES modules.
+5. **Dependencies, Operations & Tests:**
+   - `requirements.txt` + `setup.ps1` + `start-server.ps1` + `register-startup.ps1` (`LiveTamilCaptions` Scheduled Task).
+   - Automated tests in `tests/` (`unittest` + `node --test`).

@@ -1,0 +1,102 @@
+# Architecture — Live Tamil Captions
+
+Self-hosted real-time Tamil live-captioning system running on Windows 11 (NVIDIA GeForce RTX 3050, 4 GB VRAM) and streaming TV dialogue from an iPad Safari **Viewer** over local HTTPS/WSS.
+
+## Module & Seam Overview
+
+```mermaid
+flowchart LR
+  subgraph Browser["Browser UIs (Zero-Build ES Modules)"]
+    Index["index.html (Viewer + ⚙ Operator Drawer)"]
+    Stats["stats.html (/stats Monitor)"]
+    OpCtrl["static/operator_controls.js"]
+    Pcm["static/audio_pcm.js"]
+    Index --> OpCtrl
+    Index --> Pcm
+    Stats --> OpCtrl
+  end
+
+  subgraph Server["FastAPI / WebSocket Transport (server.py)"]
+    Transport["HTTP Routes & /ws Loop"]
+    Bootstrap["bootstrap_runtime_environment()"]
+    StatsPoll["psutil & NVML Telemetry"]
+  end
+
+  subgraph Core["Deep In-Process Modules"]
+    Pipeline["caption_pipeline.py (CaptionStream · repair_caption)"]
+    Runtime["model_runtime.py (ModelRuntime · config.json · pure_tamil_words.json)"]
+  end
+
+  subgraph Adapters["Two-Adapter Seams"]
+    Cuda["CUDA faster-whisper (WhisperModel)"]
+    Fake["Deterministic Test Adapters (tests/)"]
+  end
+
+  OpCtrl -- "HTTP /api/*" --> Transport
+  Index -- "WSS /ws PCM16" --> Transport
+  Transport --> Pipeline
+  Transport --> Runtime
+  Runtime --> Pipeline
+  Runtime -. "Transcriber & ModelLoader seam" .-> Cuda
+  Runtime -. "Tests inject fake" .-> Fake
+```
+
+## Modules & Responsibilities
+
+### 1. Audio-to-Caption Streaming Pipeline (`caption_pipeline.py`)
+Deep in-process **module** (stdlib + `numpy` only) behind a small **interface** (`CaptionStream`, `transcribe_chunk()`, `repair_caption()`), with **Model** transcription injected across a two-**adapter** **seam** (`Transcriber`).
+
+- **Chunk & Overlap invariants (ADR 0001):**
+  - `3.0s` max **Chunk** with `0.5s` **Overlap** (`OVERLAP_SECONDS = 0.5`).
+  - `0.38s` silence flush (`>= 0.9s` buffered after packet `RMS >= 0.006`).
+  - Resets `_had_speech` and `_silence_samples` on max-window cuts so a retained `0.5s` **Overlap** tail cannot spuriously trigger a silence flush without new speech.
+  - Clears `_previous_text` when an intermediate **Chunk** returns empty text so stale words never trim unrelated later **Captions**.
+- **Hallucination & Caption repair invariants:**
+  - `< 0.003` RMS pre-inference silence gate skips `Transcriber` execution.
+  - Segments with `no_speech_prob > max_no_speech_prob` (`0.75` default) are dropped regardless of `avg_logprob`.
+  - **Repetition collapse** (3+ identical consecutive tokens) and **Overlap trim** (up to 4 boundary words) are always on; **Pure-Tamil words** replacement is optional and off by default.
+  - `5.0s` duplicate suppression window blocks back-to-back identical **Hallucination** lines while allowing genuine repeats later.
+
+### 2. Single-GPU Model Runtime & Operator Store (`model_runtime.py`)
+Deep **module** owning `ModelRuntime`, single-GPU serialization, and **Operator** settings persistence (`config.json` and `pure_tamil_words.json`).
+
+- **4 GB VRAM invariants (ADR 0001, ADR 0003):**
+  - All GPU inference and **Model** loads serialize on `ThreadPoolExecutor(max_workers=1)`.
+  - Hot-swapping clears `_transcriber = None` and runs `gc.collect()` *before* loading the target **Model**.
+  - `asyncio.Lock` rejects concurrent switch requests with `409`; failed switches automatically restore the previous **Model** so live **Captions** stay available.
+  - `operator_snapshot()` provides one canonical state shape for `/api/models`, `/api/stats`, and WebSocket `status` broadcasts.
+
+### 3. Transport & Explicit Bootstrap (`server.py`)
+Thin FastAPI/Uvicorn transport **module** with **zero import-time side effects**.
+
+- `bootstrap_runtime_environment()` handles Windows `pythonw.exe` stdio guards, pip-installed NVIDIA CUDA/cuDNN DLL `PATH` wiring, and `10 MB × 5` rotating file logs (`logs/server.log`).
+- `create_app()` mounts `/static`, wires HTTP routes and `/ws` (creating one `CaptionStream` per connected **Viewer** and resetting streams during **Model** swaps), and polls concrete `psutil` / NVML host stats without a speculative single-**adapter** telemetry **seam**.
+
+### 4. Browser Modules (`static/`, `index.html`, `stats.html`)
+Zero-build ES **modules** served from `/static`:
+
+- `static/audio_pcm.js`: `downsampleToInt16()` boxcar-averaging resampler (`48 kHz -> 16 kHz`).
+- `static/operator_controls.js`: Shared `createOperatorController()` used by both `index.html` (instant-switch inside the closed-by-default `⚙` **Operator** drawer) and `stats.html` (explicit `Switch Model` button), keeping controls locked across both pages during swaps.
+
+## Configuration & Operations
+
+| File | Purpose |
+| :--- | :--- |
+| `config.json` (template: `config.example.json`) | Runtime settings (`model`, `pure_tamil_words`, `duplicate_suppress_seconds`, `max_no_speech_prob`); gitignored and auto-updated by UI actions. |
+| `pure_tamil_words.json` | Editable JSON map of English loanwords in Tamil script to native Tamil replacements. |
+| `requirements.txt` & `setup.ps1` | Single Python dependency manifest and Windows `.venv` / CUDA / `mkcert` setup script. |
+| `start-server.ps1` & `register-startup.ps1` | Registers and runs the `LiveTamilCaptions` Windows logon Scheduled Task (`pythonw.exe` or visible terminal). |
+
+## Testing
+
+The **interface is the test surface** — automated tests run offline without a CUDA GPU:
+
+- `tests/test_caption_pipeline.py`: **Chunk** cutting, **Overlap** edge cases, **Hallucination** gates, **Repetition collapse**, **Pure-Tamil words**, `5s` duplicate window, and epoch reset.
+- `tests/test_model_runtime.py`: 4 GB VRAM unload-before-load invariant, automatic rollback on load failure, `409` concurrency guard, and `config.json` persistence via temp files.
+- `tests/test_server_http.py`: FastAPI `TestClient` HTTP + `/ws` end-to-end tests with a fake `ModelLoader`.
+- `tests/operator_controls.test.mjs`: `node --test` suite for `downsampleToInt16` and `createOperatorController`.
+
+## Related Docs
+
+- [GLOSSARY.md](GLOSSARY.md) — Domain terminology (**Viewer**, **Operator**, **Chunk**, **Overlap**, **Caption**, **Model**, **Hallucination**, **Repetition collapse**, **Overlap trim**, **Pure-Tamil words**).
+- [adr/](adr/) — Architecture Decision Records ([0001](adr/0001-model-and-latency-tuning.md), [0002](adr/0002-ipad-readability-and-monitoring.md), [0003](adr/0003-keep-large-v3-over-tamil-finetune.md)).
