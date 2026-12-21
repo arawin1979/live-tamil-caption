@@ -64,6 +64,22 @@ def _configure_nvidia_dll_paths() -> None:
                     os.add_dll_directory(bin_str)
 
 
+_QUIET_ACCESS_PATHS = frozenset({"/api/stats", "/api/logs", "/health"})
+
+
+class _QuietPollingAccessFilter(logging.Filter):
+    """Skip high-frequency polling and health routes in uvicorn.access logs."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if isinstance(record.args, tuple) and len(record.args) >= 3:
+            path = str(record.args[2]).split("?", 1)[0]
+            return path not in _QUIET_ACCESS_PATHS
+        msg = record.getMessage()
+        return not any(
+            f" {p} " in msg or f" {p}?" in msg for p in _QUIET_ACCESS_PATHS
+        )
+
+
 def bootstrap_runtime_environment(*, enable_file_logging: bool = True) -> None:
     """Run Windows stdio, NVIDIA DLL path, and rotating file logging setup once."""
     global _bootstrapped
@@ -100,8 +116,10 @@ def bootstrap_runtime_environment(*, enable_file_logging: bool = True) -> None:
     for uv_logger_name in ("uvicorn", "uvicorn.error", "uvicorn.access"):
         uv_logger = logging.getLogger(uv_logger_name)
         uv_logger.handlers.clear()
+        uv_logger.filters.clear()
         uv_logger.propagate = True
         uv_logger.setLevel(logging.INFO)
+    logging.getLogger("uvicorn.access").addFilter(_QuietPollingAccessFilter())
 
 
 def create_cuda_model_loader():

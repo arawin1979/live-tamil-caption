@@ -42,6 +42,23 @@ class TestServerHttpAndWebSocket(unittest.TestCase):
                 self.assertTrue(uv_access.propagate)
                 self.assertEqual(uv_access.handlers, [])
 
+                def _make_access_record(path: str) -> logging.LogRecord:
+                    return logging.LogRecord(
+                        "uvicorn.access",
+                        logging.INFO,
+                        __file__,
+                        1,
+                        '%s - "%s %s HTTP/%s" %d',
+                        ("127.0.0.1:1234", "GET", path, "1.1", 200),
+                        None,
+                    )
+
+                self.assertFalse(uv_access.filter(_make_access_record("/api/stats")))
+                self.assertFalse(uv_access.filter(_make_access_record("/api/logs?lines=40")))
+                self.assertFalse(uv_access.filter(_make_access_record("/health")))
+                self.assertTrue(uv_access.filter(_make_access_record("/stats")))
+                self.assertTrue(uv_access.filter(_make_access_record("/api/model")))
+
                 res_health = client.get("/health")
                 self.assertEqual(res_health.status_code, 200)
                 self.assertEqual(res_health.json(), {"status": "ok", "model_loaded": True})
