@@ -61,9 +61,10 @@ Open `https://localhost:8443/stats` on Windows to monitor live inference latency
 ## Architecture Decisions & Domain Model
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) for the module and seam overview, [GLOSSARY.md](GLOSSARY.md) for project terminology, and the [adr/](adr/) folder for recorded architecture and tuning decisions:
-- [0001: Whisper Model Selection, Hallucination Guards, and Latency Tuning](adr/0001-model-and-latency-tuning.md)
+- [0001: Whisper large-v3, Pause-Cut Chunking, and Two-Signal Hallucination Filtering](adr/0001-model-and-latency-tuning.md)
 - [0002: Poll Host and GPU Telemetry In-Process via psutil and NVML](adr/0002-in-process-nvml-performance-monitoring.md)
 - [0003: Keep Whisper large-v3 over Tamil Fine-Tuned Medium for TV Audio](adr/0003-keep-large-v3-over-tamil-finetune.md)
+- [0004: Rule-Based Phrase and Topic Disambiguation for Pure-Tamil Words](adr/0004-rule-based-phrase-and-topic-loanword-disambiguation.md)
 
 ## Running Tests
 

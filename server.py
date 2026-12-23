@@ -409,7 +409,7 @@ def create_app(
             nonlocal inference_task
             if app_runtime.is_switching or active_sessions.get(websocket) is not stream:
                 return
-            next_pending = stream.pop_ready_chunk()
+            next_pending = stream.pop_ready_chunk(now=time.monotonic())
             if next_pending is not None:
                 inference_task = asyncio.create_task(run_inference(next_pending))
 

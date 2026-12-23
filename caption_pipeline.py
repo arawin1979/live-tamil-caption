@@ -19,6 +19,7 @@ MAX_BUFFER_SECONDS = 8.0
 SPEECH_RMS_THRESHOLD = 0.006
 SILENCE_GATE_RMS = 0.003
 CONFIDENT_LOGPROB_THRESHOLD = -0.70
+TOPIC_CONTEXT_SECONDS = 45.0
 
 MAX_CHUNK_SAMPLES = int(MAX_CHUNK_SECONDS * SAMPLE_RATE)
 MIN_FLUSH_SAMPLES = int(MIN_FLUSH_SECONDS * SAMPLE_RATE)
@@ -306,10 +307,21 @@ class CaptionStream:
         self._silence_samples = 0
         self._in_flight = False
         self._previous_text = ""
-        self._recent_captions: deque[str] = deque(maxlen=2)
+        self._recent_captions: deque[tuple[float, str]] = deque(maxlen=2)
         self._last_sent_text = ""
         self._last_sent_at = -1e9
         self._epoch = 0
+
+    def _active_context_text(self, now: float | None) -> str:
+        if now is not None:
+            while self._recent_captions and (now - self._recent_captions[0][0]) > TOPIC_CONTEXT_SECONDS:
+                self._recent_captions.popleft()
+            return "\n".join(
+                text
+                for ts, text in reversed(self._recent_captions)
+                if (now - ts) <= TOPIC_CONTEXT_SECONDS
+            )
+        return "\n".join(text for _ts, text in reversed(self._recent_captions))
 
     @property
     def buffer_seconds(self) -> float:
@@ -353,7 +365,7 @@ class CaptionStream:
         if self._buffer.size > MAX_BUFFER_SAMPLES:
             self._buffer = self._buffer[-MAX_BUFFER_SAMPLES:]
 
-    def pop_ready_chunk(self) -> PendingChunk | None:
+    def pop_ready_chunk(self, *, now: float | None = None) -> PendingChunk | None:
         """Cut the next silence-flushed or overlap-preserving chunk if ready and idle."""
         if self._in_flight:
             return None
@@ -391,7 +403,7 @@ class CaptionStream:
                 previous_text=self._previous_text,
                 reset_previous_after=True,
                 epoch=self._epoch,
-                context_text="\n".join(reversed(self._recent_captions)),
+                context_text=self._active_context_text(now),
             )
 
         if max_chunk_cut:
@@ -407,7 +419,7 @@ class CaptionStream:
                 previous_text=self._previous_text,
                 reset_previous_after=False,
                 epoch=self._epoch,
-                context_text="\n".join(reversed(self._recent_captions)),
+                context_text=self._active_context_text(now),
             )
 
         return None
@@ -424,13 +436,18 @@ class CaptionStream:
         if pending.epoch != self._epoch:
             return ""
 
+        while self._recent_captions and (now - self._recent_captions[0][0]) > TOPIC_CONTEXT_SECONDS:
+            self._recent_captions.popleft()
+
         self._in_flight = False
         self._previous_text = "" if pending.reset_previous_after else outcome.caption
         if not outcome.caption:
             return ""
 
-        if not self._recent_captions or self._recent_captions[-1] != outcome.caption:
-            self._recent_captions.append(outcome.caption)
+        if self._recent_captions and self._recent_captions[-1][1] == outcome.caption:
+            self._recent_captions[-1] = (now, outcome.caption)
+        else:
+            self._recent_captions.append((now, outcome.caption))
 
         if (
             outcome.caption == self._last_sent_text
@@ -458,7 +475,7 @@ class CaptionStream:
         """Synchronous helper for offline evaluation and tests."""
         self.push_pcm16(data)
         emitted: list[str] = []
-        while (pending := self.pop_ready_chunk()) is not None:
+        while (pending := self.pop_ready_chunk(now=now)) is not None:
             outcome = transcribe_chunk(pending, transcriber, config)
             caption = self.complete_chunk(
                 pending,

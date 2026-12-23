@@ -49,12 +49,12 @@ Deep in-process **module** (stdlib + `numpy` only) behind a small **interface** 
 - **Chunk & Overlap invariants (ADR 0001):**
   - `3.0s` max **Chunk** (`MAX_CHUNK_SECONDS = 3.0`) with `0.5s` **Overlap** (`OVERLAP_SECONDS = 0.5`).
   - `0.38s` silence pause cut (`>= 0.9s` buffered after packet `RMS >= 0.006`).
-  - Resets `_had_speech` and `_silence_samples` on max-**Chunk** cuts so a retained `0.5s` **Overlap** tail cannot spuriously trigger a pause cut without new speech.
+  - Keeps `_had_speech` across `3.0s` max-**Chunk** cuts with `_had_audible_since_cut` (`RMS >= 0.003`) so soft trailing sentence endings still flush on pause, while discarding the retained `0.5s` **Overlap** if followed only by silence.
   - Clears `_previous_text` when an intermediate **Chunk** returns empty text so stale words never trim unrelated later **Captions**.
 - **Hallucination & Caption repair invariants:**
   - `< 0.003` RMS pre-inference silence gate skips `Transcriber` execution.
-  - **Phrases** (`DecodedPhrase`) with `no_speech_prob > max_no_speech_prob` (`0.75` default) are dropped regardless of `avg_logprob`.
-  - **Repetition collapse** (3+ identical consecutive tokens) and **Overlap trim** (up to 4 boundary words) are always on; **Pure-Tamil words** replacement via the **Loanword map** (`pure_tamil_words.json`) is optional and off by default, applying longest-phrase-first matching and 2-caption **Session** topic disambiguation for polysemous words.
+  - Two-signal **Hallucination** guard: **Phrases** (`DecodedPhrase`) with `no_speech_prob > max_no_speech_prob` (`0.75` default) are dropped when `avg_logprob < -0.70` or when the text matches a stock greeting (`"வணக்கம்"`, `"நன்றி"`), preserving confident TV dialogue over background music.
+  - **Repetition collapse** (3+ identical consecutive tokens) and **Overlap trim** (up to 4 boundary words) are always on; **Pure-Tamil words** replacement via the **Loanword map** (`pure_tamil_words.json`) is optional and off by default, applying longest-phrase-first matching (excluding standalone **Homographs**) and 2-caption **Session** topic disambiguation with a `45s` expiry window.
   - **Duplicate suppression** (`5.0s` window) blocks back-to-back identical **Hallucination** lines within the same **Session** while allowing genuine repeats later.
 
 ### 2. Single-GPU Model Runtime & Operator Store (`model_runtime.py`)
@@ -98,5 +98,5 @@ The **interface is the test surface** — automated tests run offline without a 
 
 ## Related Docs
 
-- [GLOSSARY.md](GLOSSARY.md) — Domain terminology (**Viewer**, **Operator**, **Chunk**, **Overlap**, **Caption**, **Model**, **Hallucination**, **Repetition collapse**, **Overlap trim**, **Pure-Tamil words**).
-- [adr/](adr/) — Architecture Decision Records ([0001](adr/0001-model-and-latency-tuning.md), [0002](adr/0002-in-process-nvml-performance-monitoring.md), [0003](adr/0003-keep-large-v3-over-tamil-finetune.md)).
+- [GLOSSARY.md](GLOSSARY.md) — Domain terminology (**Viewer**, **Operator**, **Session**, **Chunk**, **Overlap**, **Caption**, **Model**, **Hallucination**, **Repetition collapse**, **Overlap trim**, **Pure-Tamil words**, **Loanword map**, **Homograph**).
+- [adr/](adr/) — Architecture Decision Records ([0001](adr/0001-model-and-latency-tuning.md), [0002](adr/0002-in-process-nvml-performance-monitoring.md), [0003](adr/0003-keep-large-v3-over-tamil-finetune.md), [0004](adr/0004-rule-based-phrase-and-topic-loanword-disambiguation.md)).

@@ -14,6 +14,7 @@ from caption_pipeline import (
     OVERLAP_SAMPLES,
     SAMPLE_RATE,
     SILENCE_FLUSH_SAMPLES,
+    TOPIC_CONTEXT_SECONDS,
     CaptionConfig,
     CaptionStream,
     ContextLoanwordRule,
@@ -377,11 +378,32 @@ class TestCaptionPipeline(unittest.TestCase):
         )
         self.assertEqual(third, ["கோர்ட்ல உத்தரவு வந்தது"])
 
+        # After > 45s of silence, stale topic context expires
+        stream.push_pcm16(speech)
+        expired = stream.process_pcm16_sync(
+            silence,
+            lambda _a: [DecodedPhrase("ஆர்டர் வந்தாச்சு")],
+            cfg,
+            now=7.0 + TOPIC_CONTEXT_SECONDS + 1.0,
+        )
+        self.assertEqual(expired, ["ஆர்டர் வந்தாச்சு"])
+
+        # Re-establish food context, verify within 45s, then clear via session reset
+        stream.push_pcm16(speech)
+        stream.process_pcm16_sync(
+            silence, lambda _a: [DecodedPhrase("ரெஸ்டாரண்ட் போலாம்")], cfg, now=60.0
+        )
+        stream.push_pcm16(speech)
+        active = stream.process_pcm16_sync(
+            silence, lambda _a: [DecodedPhrase("ஆர்டர் வந்தாச்சா")], cfg, now=70.0
+        )
+        self.assertEqual(active, ["பதிவு வந்தாச்சா"])
+
         # Session reset clears previous topic context
         stream.reset()
         stream.push_pcm16(speech)
         fourth = stream.process_pcm16_sync(
-            silence, lambda _a: [DecodedPhrase("ஆர்டர் வந்தாச்சு")], cfg, now=10.0
+            silence, lambda _a: [DecodedPhrase("ஆர்டர் வந்தாச்சு")], cfg, now=72.0
         )
         self.assertEqual(fourth, ["ஆர்டர் வந்தாச்சு"])
 
