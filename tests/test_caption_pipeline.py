@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import unittest
+from pathlib import Path
 
 import numpy as np
 
@@ -227,6 +229,22 @@ class TestCaptionPipeline(unittest.TestCase):
             cfg,
         )
         self.assertEqual(out.caption, "அம்மா இங்கே வாங்க")
+
+    def test_pure_tamil_words_json_file_entries(self) -> None:
+        loanword_path = Path(__file__).resolve().parent.parent / "pure_tamil_words.json"
+        loanword_map = json.loads(loanword_path.read_text(encoding="utf-8"))
+        self.assertEqual(
+            repair_caption(
+                "ஹஸ்பண்ட் வைஃப் ரெட் பிளேட் பௌல் ஸ்ட்ரைட்டா லெஃப்ட் ரைட் ஒயிட் கிரீன் யெல்லோ",
+                loanword_map=loanword_map,
+            ),
+            "கணவர் மனைவி சிவப்பு தட்டு கிண்ணம் நேராக இடது வலது வெள்ளை பச்சை மஞ்சள்",
+        )
+        # Native Tamil words starting with similar prefixes must stay untouched
+        self.assertEqual(
+            repair_caption("எல்லோரும் இதை வைப்பது சரி", loanword_map=loanword_map),
+            "எல்லோரும் இதை வைப்பது சரி",
+        )
 
 
 if __name__ == "__main__":

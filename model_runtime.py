@@ -203,6 +203,8 @@ class ModelRuntime:
     def set_pure_tamil_words(self, enabled: bool) -> dict:
         """Toggle Pure-Tamil words and persist to config.json."""
         self._pure_tamil_enabled = bool(enabled)
+        if self._pure_tamil_enabled:
+            self._loanword_map = self._read_pure_tamil_file()
         self._save_config_file()
         logger.info("Pure-Tamil words set to %s.", self._pure_tamil_enabled)
         return self.operator_snapshot()
