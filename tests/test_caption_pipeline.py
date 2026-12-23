@@ -233,6 +233,13 @@ class TestCaptionPipeline(unittest.TestCase):
     def test_pure_tamil_words_json_file_entries(self) -> None:
         loanword_path = Path(__file__).resolve().parent.parent / "pure_tamil_words.json"
         loanword_map = json.loads(loanword_path.read_text(encoding="utf-8"))
+        self.assertEqual(len(loanword_map), 104)
+        self.assertTrue(
+            all(
+                isinstance(k, str) and k.strip() and isinstance(v, str) and v.strip()
+                for k, v in loanword_map.items()
+            )
+        )
         self.assertEqual(
             repair_caption(
                 "ஹஸ்பண்ட் வைஃப் ரெட் பிளேட் பௌல் ஸ்ட்ரைட்டா லெஃப்ட் ரைட் ஒயிட் கிரீன் யெல்லோ",
@@ -254,10 +261,34 @@ class TestCaptionPipeline(unittest.TestCase):
             ),
             "உணவகம் உணவு காலை உணவு காலை உணவு",
         )
-        # Native Tamil words starting with similar prefixes must stay untouched
         self.assertEqual(
-            repair_caption("எல்லோரும் புட்டு வைப்பது சரி", loanword_map=loanword_map),
-            "எல்லோரும் புட்டு வைப்பது சரி",
+            repair_caption(
+                "லஞ்ச் ஸ்நாக்ஸ் வாட்டர் ஸ்பூன் கிச்சன் ரூம் பெட்ரூம் டேபிள் டோர் விண்டோ",
+                loanword_map=loanword_map,
+            ),
+            "மதிய உணவு சிற்றுண்டி தண்ணீர் கரண்டி சமையலறை அறை படுக்கையறை மேசை கதவு ஜன்னல்",
+        )
+        self.assertEqual(
+            repair_caption(
+                "ஸ்கூல் பேரண்ட்ஸ் ரிலேட்டிவ்ஸ் ஃப்ரெண்ட்ஸ் ஷாப் மார்க்கெட் டாக்டர் மெடிசின் டேப்லெட் ட்ரீட்மென்ட் ஃபீவர் பெயின்",
+                loanword_map=loanword_map,
+            ),
+            "பள்ளி பெற்றோர் உறவினர்கள் நண்பர்கள் கடை சந்தை மருத்துவர் மருந்து மாத்திரை சிகிச்சை காய்ச்சல் வலி",
+        )
+        self.assertEqual(
+            repair_caption(
+                "ப்ளூ பிளாக் பிங்க் பிரவுன் மார்னிங் ஈவினிங் நைட் டைம் லேட்டா ஹெல்ப் டவுட் மிஸ்டேக் ரீசன் டெசிஷன் பர்மிஷன் இம்பார்ட்டன்ட் ரெடி கரெக்ட் தேங்க்ஸ் ப்ளீஸ்",
+                loanword_map=loanword_map,
+            ),
+            "நீலம் கருப்பு இளஞ்சிவப்பு பழுப்பு காலை மாலை இரவு நேரம் தாமதமாக உதவி சந்தேகம் தவறு காரணம் முடிவு அனுமதி முக்கியம் தயார் சரி நன்றி தயவுசெய்து",
+        )
+        # Native Tamil words and excluded homographs must stay untouched
+        self.assertEqual(
+            repair_caption(
+                "எல்லோரும் புட்டு வைப்பது சரி சாரி சேர் கால் வெயிட்",
+                loanword_map=loanword_map,
+            ),
+            "எல்லோரும் புட்டு வைப்பது சரி சாரி சேர் கால் வெயிட்",
         )
 
 
