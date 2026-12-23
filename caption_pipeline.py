@@ -17,6 +17,7 @@ OVERLAP_SECONDS = 0.5
 MAX_BUFFER_SECONDS = 8.0
 SPEECH_RMS_THRESHOLD = 0.006
 SILENCE_GATE_RMS = 0.003
+CONFIDENT_LOGPROB_THRESHOLD = -0.70
 
 MAX_CHUNK_SAMPLES = int(MAX_CHUNK_SECONDS * SAMPLE_RATE)
 MIN_FLUSH_SAMPLES = int(MIN_FLUSH_SECONDS * SAMPLE_RATE)
@@ -26,6 +27,7 @@ MAX_BUFFER_SAMPLES = int(MAX_BUFFER_SECONDS * SAMPLE_RATE)
 
 _REPEAT_TOKEN_RE = re.compile(r"(?<!\S)(\S+)(?:\s+\1){2,}(?!\S)")
 _STRAY_EDGE_PUNCT_RE = re.compile(r"^[\s.,!?;:\-–—…\"']+|[\s.,!?;:\-–—…\"']+$")
+_STOCK_HALLUCINATIONS = frozenset({"வணக்கம்", "நன்றி"})
 
 
 @dataclass(frozen=True)
@@ -34,6 +36,7 @@ class DecodedPhrase:
 
     text: str
     no_speech_prob: float = 0.0
+    avg_logprob: float = -0.80
 
 
 Transcriber = Callable[[np.ndarray], Sequence[DecodedPhrase]]
@@ -105,6 +108,15 @@ def repair_caption(
     return cleaned
 
 
+def _is_hallucination_phrase(phrase: DecodedPhrase, max_no_speech_prob: float) -> bool:
+    if phrase.no_speech_prob <= max_no_speech_prob:
+        return False
+    normalized = _STRAY_EDGE_PUNCT_RE.sub("", phrase.text).strip()
+    if normalized in _STOCK_HALLUCINATIONS:
+        return True
+    return phrase.avg_logprob < CONFIDENT_LOGPROB_THRESHOLD
+
+
 def transcribe_chunk(
     pending: PendingChunk,
     transcriber: Transcriber,
@@ -126,7 +138,9 @@ def transcribe_chunk(
     parts = [
         phrase.text.strip()
         for phrase in phrases
-        if phrase.text and phrase.text.strip() and phrase.no_speech_prob <= config.max_no_speech_prob
+        if phrase.text
+        and phrase.text.strip()
+        and not _is_hallucination_phrase(phrase, config.max_no_speech_prob)
     ]
     raw_text = " ".join(parts).strip()
     if not raw_text:
@@ -155,6 +169,7 @@ class CaptionStream:
     def __init__(self) -> None:
         self._buffer = np.empty(0, dtype=np.float32)
         self._had_speech = False
+        self._had_audible_since_cut = False
         self._silence_samples = 0
         self._in_flight = False
         self._previous_text = ""
@@ -174,6 +189,7 @@ class CaptionStream:
         """Clear buffered audio, overlap state, and invalidate any in-flight chunk."""
         self._buffer = np.empty(0, dtype=np.float32)
         self._had_speech = False
+        self._had_audible_since_cut = False
         self._silence_samples = 0
         self._in_flight = False
         self._previous_text = ""
@@ -191,6 +207,8 @@ class CaptionStream:
         self._buffer = np.concatenate((self._buffer, pcm))
 
         pkt_rms = float(np.sqrt(np.mean(np.square(pcm))))
+        if pkt_rms >= SILENCE_GATE_RMS:
+            self._had_audible_since_cut = True
         if pkt_rms >= SPEECH_RMS_THRESHOLD:
             self._had_speech = True
             self._silence_samples = 0
@@ -205,8 +223,22 @@ class CaptionStream:
         if self._in_flight:
             return None
 
+        # If a 3.0s cut was followed only by silence (no audible trailing speech),
+        # discard the retained 0.5s overlap so it neither re-flushes nor pollutes future speech.
+        if (
+            self._had_speech
+            and not self._had_audible_since_cut
+            and self._silence_samples >= SILENCE_FLUSH_SAMPLES
+        ):
+            self._buffer = np.empty(0, dtype=np.float32)
+            self._had_speech = False
+            self._silence_samples = 0
+            self._previous_text = ""
+            return None
+
         pause_cut = (
             self._had_speech
+            and self._had_audible_since_cut
             and self._buffer.size >= MIN_FLUSH_SAMPLES
             and self._silence_samples >= SILENCE_FLUSH_SAMPLES
         )
@@ -216,6 +248,7 @@ class CaptionStream:
             chunk = self._buffer.copy()
             self._buffer = np.empty(0, dtype=np.float32)
             self._had_speech = False
+            self._had_audible_since_cut = False
             self._silence_samples = 0
             self._in_flight = True
             return PendingChunk(
@@ -228,9 +261,9 @@ class CaptionStream:
         if max_chunk_cut:
             chunk = self._buffer[:MAX_CHUNK_SAMPLES].copy()
             self._buffer = self._buffer[MAX_CHUNK_SAMPLES - OVERLAP_SAMPLES :]
-            # Reset speech/silence tracking so retained 0.5s overlap does not
-            # spuriously trigger a pause cut without new speech.
-            self._had_speech = False
+            # Keep _had_speech active so soft trailing sentence endings still flush on pause,
+            # while requiring at least one audible post-cut packet before flushing.
+            self._had_audible_since_cut = False
             self._silence_samples = 0
             self._in_flight = True
             return PendingChunk(

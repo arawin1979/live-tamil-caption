@@ -78,12 +78,7 @@ class TestCaptionPipeline(unittest.TestCase):
         )
         self.assertEqual(stream.complete_chunk(pending1, out1, now=1.0), "அவன் வீட்டுக்கு போனான்")
 
-        # Regression: 0.5s of pure silence after a max_chunk_cut must NOT spuriously flush
-        # the retained 0.5s overlap tail without new speech.
-        stream.push_pcm16(_pcm_bytes(0.0, SILENCE_FLUSH_SAMPLES + 500))
-        self.assertIsNone(stream.pop_ready_chunk())
-
-        # Now push new speech reaching MAX_CHUNK_SAMPLES and verify overlap trim
+        # Continuous speech (no 0.38s silence gap) reaches MAX_CHUNK_SAMPLES and trims overlap
         remaining = MAX_CHUNK_SAMPLES - int(stream.buffer_seconds * SAMPLE_RATE)
         stream.push_pcm16(_pcm_bytes(0.05, remaining))
         pending2 = stream.pop_ready_chunk()
@@ -181,6 +176,57 @@ class TestCaptionPipeline(unittest.TestCase):
         self.assertFalse(stream.in_flight)
         out = transcribe_chunk(pending, lambda _a: [DecodedPhrase("பழைய வரி")], CaptionConfig())
         self.assertEqual(stream.complete_chunk(pending, out, now=2.0), "")
+
+    def test_soft_trailing_speech_after_max_chunk_cut_flushes_on_pause(self) -> None:
+        stream = CaptionStream()
+        stream.push_pcm16(_pcm_bytes(0.05, MAX_CHUNK_SAMPLES))
+        p1 = stream.pop_ready_chunk()
+        self.assertIsNotNone(p1)
+        out1 = transcribe_chunk(p1, lambda _a: [DecodedPhrase("முதல் பகுதி")], CaptionConfig())
+        self.assertEqual(stream.complete_chunk(p1, out1, now=1.0), "முதல் பகுதி")
+
+        # Softer trailing syllables (0.0045 RMS) + 0.4s pause must flush via pause_cut
+        stream.push_pcm16(_pcm_bytes(0.0045, int(0.45 * SAMPLE_RATE)))
+        stream.push_pcm16(_pcm_bytes(0.0, SILENCE_FLUSH_SAMPLES + 200))
+        p2 = stream.pop_ready_chunk()
+        self.assertIsNotNone(p2)
+        self.assertTrue(p2.reset_previous_after)
+        out2 = transcribe_chunk(p2, lambda _a: [DecodedPhrase("முடிவு")], CaptionConfig())
+        self.assertEqual(stream.complete_chunk(p2, out2, now=2.5), "முடிவு")
+        self.assertEqual(stream.buffer_seconds, 0.0)
+
+        # Pure silence after a 3.0s cut must NOT re-flush the 0.5s overlap and must clear it
+        stream2 = CaptionStream()
+        stream2.push_pcm16(_pcm_bytes(0.05, MAX_CHUNK_SAMPLES))
+        q1 = stream2.pop_ready_chunk()
+        self.assertIsNotNone(q1)
+        stream2.complete_chunk(
+            q1,
+            transcribe_chunk(q1, lambda _a: [DecodedPhrase("முதல் பகுதி")], CaptionConfig()),
+            now=1.0,
+        )
+        stream2.push_pcm16(_pcm_bytes(0.0, SILENCE_FLUSH_SAMPLES + 200))
+        self.assertIsNone(stream2.pop_ready_chunk())
+        self.assertEqual(stream2.buffer_seconds, 0.0)
+
+    def test_confident_dialogue_over_bgm_survives_high_no_speech_prob(self) -> None:
+        cfg = CaptionConfig(max_no_speech_prob=0.75)
+        stream = CaptionStream()
+        stream.push_pcm16(_pcm_bytes(0.05, MIN_FLUSH_SAMPLES))
+        stream.push_pcm16(_pcm_bytes(0.0, SILENCE_FLUSH_SAMPLES))
+        pending = stream.pop_ready_chunk()
+        self.assertIsNotNone(pending)
+
+        out = transcribe_chunk(
+            pending,
+            lambda _a: [
+                DecodedPhrase("வணக்கம்!", no_speech_prob=0.85, avg_logprob=-0.25),
+                DecodedPhrase("சத்தம்", no_speech_prob=0.85, avg_logprob=-0.95),
+                DecodedPhrase("அம்மா இங்கே வாங்க", no_speech_prob=0.82, avg_logprob=-0.35),
+            ],
+            cfg,
+        )
+        self.assertEqual(out.caption, "அம்மா இங்கே வாங்க")
 
 
 if __name__ == "__main__":

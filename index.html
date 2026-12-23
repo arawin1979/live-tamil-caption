@@ -318,6 +318,7 @@
     let sourceNode = null;
     let processorNode = null;
     let wakeLock = null;
+    let sessionSeq = 0;
 
     function setStatus(text, state = "idle") {
       statusText.textContent = text;
@@ -391,16 +392,21 @@
     });
 
     async function start() {
-      if (isRunning) return;
+      if (isRunning || toggleBtn.disabled) return;
+      const mySeq = ++sessionSeq;
       isRunning = true;
+      toggleBtn.disabled = true;
       toggleBtn.textContent = "Stop";
       toggleBtn.classList.add("stop");
-      setStatus("Connecting...", "idle");
+      setStatus("Connecting...", "loading");
 
+      let localStream = null;
+      let localAudioCtx = null;
       try {
         await requestWakeLock();
+        if (mySeq !== sessionSeq || !isRunning) return;
 
-        mediaStream = await navigator.mediaDevices.getUserMedia({
+        localStream = await navigator.mediaDevices.getUserMedia({
           // Disable browser noise/echo filters so distant TV speaker dialogue isn't stripped out.
           audio: {
             channelCount: 1,
@@ -410,41 +416,73 @@
           },
           video: false,
         });
+        if (mySeq !== sessionSeq || !isRunning) {
+          localStream.getTracks().forEach((t) => t.stop());
+          return;
+        }
 
         const AudioCtx = window.AudioContext || window.webkitAudioContext;
         try {
-          audioCtx = new AudioCtx({ sampleRate: TARGET_SAMPLE_RATE });
+          localAudioCtx = new AudioCtx({ sampleRate: TARGET_SAMPLE_RATE });
         } catch (_err) {
-          audioCtx = new AudioCtx();
+          localAudioCtx = new AudioCtx();
         }
-        if (audioCtx.state === "suspended") {
-          await audioCtx.resume();
+        if (localAudioCtx.state === "suspended") {
+          await localAudioCtx.resume();
         }
+        if (mySeq !== sessionSeq || !isRunning) {
+          localStream.getTracks().forEach((t) => t.stop());
+          try {
+            await localAudioCtx.close();
+          } catch (_err) {}
+          return;
+        }
+
+        mediaStream = localStream;
+        audioCtx = localAudioCtx;
 
         const wsProto = location.protocol === "https:" ? "wss:" : "ws:";
-        ws = new WebSocket(`${wsProto}//${location.host}/ws`);
-        ws.binaryType = "arraybuffer";
+        const localWs = new WebSocket(`${wsProto}//${location.host}/ws`);
+        localWs.binaryType = "arraybuffer";
+        ws = localWs;
+        toggleBtn.disabled = false;
 
-        ws.onopen = () => {
+        localWs.onopen = () => {
+          if (mySeq !== sessionSeq || !isRunning) {
+            try {
+              localWs.close();
+            } catch (_err) {}
+            return;
+          }
           setStatus("Listening (ta)", "live");
-          sourceNode = audioCtx.createMediaStreamSource(mediaStream);
-          processorNode = audioCtx.createScriptProcessor(4096, 1, 1);
+          const localSource = localAudioCtx.createMediaStreamSource(localStream);
+          const localProcessor = localAudioCtx.createScriptProcessor(4096, 1, 1);
+          sourceNode = localSource;
+          processorNode = localProcessor;
 
-          processorNode.onaudioprocess = (event) => {
+          localProcessor.onaudioprocess = (event) => {
             // Pause outgoing PCM frames while the server is hot-swapping Models in VRAM.
-            if (!isRunning || operatorController.isSwitching() || !ws || ws.readyState !== WebSocket.OPEN) return;
+            if (
+              mySeq !== sessionSeq ||
+              !isRunning ||
+              operatorController.isSwitching() ||
+              localWs.readyState !== WebSocket.OPEN
+            ) {
+              return;
+            }
             const input = event.inputBuffer.getChannelData(0);
-            const pcm16 = downsampleToInt16(input, audioCtx.sampleRate, TARGET_SAMPLE_RATE);
+            const pcm16 = downsampleToInt16(input, localAudioCtx.sampleRate, TARGET_SAMPLE_RATE);
             if (pcm16.length > 0) {
-              ws.send(pcm16.buffer);
+              localWs.send(pcm16.buffer);
             }
           };
 
-          sourceNode.connect(processorNode);
-          processorNode.connect(audioCtx.destination);
+          localSource.connect(localProcessor);
+          localProcessor.connect(localAudioCtx.destination);
         };
 
-        ws.onmessage = (event) => {
+        localWs.onmessage = (event) => {
+          if (mySeq !== sessionSeq) return;
           try {
             const msg = JSON.parse(event.data);
             if (msg.type === "caption" && msg.text) {
@@ -465,22 +503,39 @@
           } catch (_err) {}
         };
 
-        ws.onerror = () => {
+        localWs.onerror = () => {
+          if (mySeq !== sessionSeq) return;
           setStatus("WebSocket error", "error");
         };
 
-        ws.onclose = () => {
-          if (isRunning) {
+        localWs.onclose = () => {
+          if (mySeq === sessionSeq && isRunning) {
             stop("Disconnected");
           }
         };
       } catch (err) {
-        stop(`Error: ${err.message || "Mic unavailable"}`, true);
+        if (localStream && localStream !== mediaStream) {
+          localStream.getTracks().forEach((t) => t.stop());
+        }
+        if (localAudioCtx && localAudioCtx !== audioCtx) {
+          try {
+            await localAudioCtx.close();
+          } catch (_err) {}
+        }
+        if (mySeq === sessionSeq) {
+          stop(`Error: ${err.message || "Mic unavailable"}`, true);
+        }
+      } finally {
+        if (mySeq === sessionSeq) {
+          toggleBtn.disabled = false;
+        }
       }
     }
 
     async function stop(statusLabel = "Idle", isError = false) {
+      ++sessionSeq;
       isRunning = false;
+      toggleBtn.disabled = false;
       toggleBtn.textContent = "Start";
       toggleBtn.classList.remove("stop");
 

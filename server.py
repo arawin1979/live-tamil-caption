@@ -156,6 +156,7 @@ def create_cuda_model_loader():
                 DecodedPhrase(
                     text=seg.text,
                     no_speech_prob=float(getattr(seg, "no_speech_prob", 0.0)),
+                    avg_logprob=float(getattr(seg, "avg_logprob", -0.80)),
                 )
                 for seg in segments
             ]
@@ -375,6 +376,19 @@ def create_app(
     @app.websocket("/ws")
     async def websocket_endpoint(websocket: WebSocket):
         await websocket.accept()
+        client_host = websocket.client.host if websocket.client else None
+        if client_host:
+            for existing_ws, existing_stream in list(active_sessions.items()):
+                existing_host = existing_ws.client.host if existing_ws.client else None
+                if existing_host == client_host:
+                    active_sessions.pop(existing_ws, None)
+                    existing_stream.reset()
+                    logger.info("Replacing stale session from %s", existing_ws.client)
+                    try:
+                        await existing_ws.close(code=1000)
+                    except Exception:
+                        pass
+
         stream = CaptionStream()
         active_sessions[websocket] = stream
         logger.info("Session connected from %s", websocket.client)
@@ -390,6 +404,14 @@ def create_app(
         )
 
         inference_task: asyncio.Task | None = None
+
+        def schedule_next_chunk() -> None:
+            nonlocal inference_task
+            if app_runtime.is_switching or active_sessions.get(websocket) is not stream:
+                return
+            next_pending = stream.pop_ready_chunk()
+            if next_pending is not None:
+                inference_task = asyncio.create_task(run_inference(next_pending))
 
         async def run_inference(pending) -> None:
             try:
@@ -408,6 +430,8 @@ def create_app(
             except Exception as exc:
                 stream.abort_chunk(pending)
                 logger.exception("Transcription error: %s", exc)
+            finally:
+                schedule_next_chunk()
 
         try:
             while True:
@@ -419,15 +443,14 @@ def create_app(
                     continue
 
                 stream.push_pcm16(data)
-                pending = stream.pop_ready_chunk()
-                if pending is not None:
-                    inference_task = asyncio.create_task(run_inference(pending))
+                schedule_next_chunk()
         except WebSocketDisconnect:
             logger.info("Session disconnected: %s", websocket.client)
         except Exception as exc:
             logger.exception("WebSocket error: %s", exc)
         finally:
-            active_sessions.pop(websocket, None)
+            if active_sessions.get(websocket) is stream:
+                active_sessions.pop(websocket, None)
             if inference_task and not inference_task.done():
                 inference_task.cancel()
 

@@ -115,6 +115,33 @@ class TestServerHttpAndWebSocket(unittest.TestCase):
                 logging.shutdown()
                 configure_logging(log_file=None)
 
+    def test_same_ip_websocket_replaces_stale_session(self) -> None:
+        from fastapi.testclient import TestClient
+
+        from caption_pipeline import DecodedPhrase
+        from model_runtime import ModelRuntime
+        from server import create_app
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            runtime = ModelRuntime(
+                config_path=root / "config.json",
+                pure_tamil_path=root / "pure_tamil_words.json",
+                model_loader=lambda _s, _d, _c: (lambda _a: [DecodedPhrase("சரி")]),
+            )
+            app = create_app(runtime, enable_file_logging=False, enable_nvml=False)
+
+            with TestClient(app) as client:
+                with client.websocket_connect("/ws") as ws1:
+                    self.assertEqual(ws1.receive_json()["type"], "status")
+                    self.assertEqual(client.get("/api/stats").json()["pipeline"]["active_sessions"], 1)
+
+                    with client.websocket_connect("/ws") as ws2:
+                        self.assertEqual(ws2.receive_json()["type"], "status")
+                        self.assertEqual(
+                            client.get("/api/stats").json()["pipeline"]["active_sessions"], 1
+                        )
+
 
 if __name__ == "__main__":
     unittest.main()
