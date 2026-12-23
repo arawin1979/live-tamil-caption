@@ -236,7 +236,7 @@ class TestCaptionPipeline(unittest.TestCase):
         loanword_path = Path(__file__).resolve().parent.parent / "pure_tamil_words.json"
         raw_map = json.loads(loanword_path.read_text(encoding="utf-8"))
         loanword_map = parse_loanword_map(raw_map)
-        self.assertEqual(len(loanword_map), 122)
+        self.assertEqual(len(loanword_map), 129)
         self.assertTrue(
             all(
                 isinstance(k, str)
@@ -311,6 +311,13 @@ class TestCaptionPipeline(unittest.TestCase):
         self.assertEqual(
             repair_caption("வெயிட் பண்ணுங்க கால் பண்ணு போன் கால்", loanword_map=loanword_map),
             "காத்திருங்கள் அழை தொலைபேசி அழைப்பு",
+        )
+        self.assertEqual(
+            repair_caption(
+                "கேஷுவலா சொன்னேன் கேஷுவல் பேச்சு கேஜுவலா கேஸுவல்",
+                loanword_map=loanword_map,
+            ),
+            "சாதாரணமாக சொன்னேன் சாதாரண பேச்சு சாதாரணமாக சாதாரண",
         )
         # Option 2: Same-caption context disambiguation + fallback
         self.assertEqual(
