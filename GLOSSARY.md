@@ -53,7 +53,7 @@ An optional setting that replaces English loanwords written in Tamil script with
 _Avoid_: Tanglish cleanup, cleanup
 
 **Loanword map**:
-The mapping of English loanwords written in Tamil script to their native Tamil replacements used by **Pure-Tamil words**.
+The mapping of English loanwords and spoken Tanglish phrases written in Tamil script to their native Tamil replacements used by **Pure-Tamil words**, including topic-dependent rules inferred from current or recent **Captions**.
 _Avoid_: Glossary
 
 **Duplicate suppression**:

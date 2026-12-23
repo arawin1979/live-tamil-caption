@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections import deque
 from dataclasses import dataclass, field
 from typing import Callable, Mapping, Sequence
 
@@ -43,11 +44,79 @@ Transcriber = Callable[[np.ndarray], Sequence[DecodedPhrase]]
 
 
 @dataclass(frozen=True)
+class ContextBranch:
+    """Single topic branch matching keyword prefixes in current or recent captions."""
+
+    keywords: tuple[str, ...]
+    replace: str
+
+
+@dataclass(frozen=True)
+class ContextLoanwordRule:
+    """Context-sensitive replacement rule for a polysemous loanword."""
+
+    rules: tuple[ContextBranch, ...]
+    default: str
+
+
+LoanwordEntry = str | ContextLoanwordRule | Mapping[str, object]
+
+
+def _coerce_context_rule(src: str, raw_rule: Mapping[str, object]) -> ContextLoanwordRule | None:
+    raw_branches = raw_rule.get("rules", ())
+    if not isinstance(raw_branches, Sequence) or isinstance(raw_branches, (str, bytes)):
+        return None
+    branches: list[ContextBranch] = []
+    for item in raw_branches:
+        if not isinstance(item, Mapping):
+            continue
+        raw_kws = item.get("keywords", ())
+        rep = item.get("replace")
+        if (
+            not isinstance(raw_kws, Sequence)
+            or isinstance(raw_kws, (str, bytes))
+            or not isinstance(rep, str)
+            or not rep.strip()
+        ):
+            continue
+        kws = tuple(kw.strip() for kw in raw_kws if isinstance(kw, str) and kw.strip())
+        if kws:
+            branches.append(ContextBranch(keywords=kws, replace=rep.strip()))
+    if not branches:
+        return None
+    raw_default = raw_rule.get("default", src)
+    default_val = raw_default.strip() if isinstance(raw_default, str) and raw_default.strip() else src
+    return ContextLoanwordRule(rules=tuple(branches), default=default_val)
+
+
+def parse_loanword_map(raw: Mapping[str, object]) -> dict[str, str | ContextLoanwordRule]:
+    """Parse raw JSON loanword entries into normalized strings and ContextLoanwordRules."""
+    parsed: dict[str, str | ContextLoanwordRule] = {}
+    for k, v in raw.items():
+        if not isinstance(k, str):
+            continue
+        src = " ".join(k.split())
+        if not src:
+            continue
+        if isinstance(v, str):
+            dst = v.strip()
+            if dst:
+                parsed[src] = dst
+        elif isinstance(v, ContextLoanwordRule):
+            parsed[src] = v
+        elif isinstance(v, Mapping):
+            rule = _coerce_context_rule(src, v)
+            if rule is not None:
+                parsed[src] = rule
+    return parsed
+
+
+@dataclass(frozen=True)
 class CaptionConfig:
     """Immutable caption-repair and hallucination-guard settings."""
 
     pure_tamil_words_enabled: bool = False
-    loanword_map: Mapping[str, str] = field(default_factory=dict)
+    loanword_map: Mapping[str, LoanwordEntry] = field(default_factory=dict)
     duplicate_suppress_seconds: float = 5.0
     max_no_speech_prob: float = 0.75
 
@@ -60,6 +129,7 @@ class PendingChunk:
     previous_text: str
     reset_previous_after: bool
     epoch: int
+    context_text: str = ""
 
 
 @dataclass(frozen=True)
@@ -71,11 +141,50 @@ class ChunkOutcome:
     audio_seconds: float
 
 
+def _matches_context_source(source: str, exclude_src: str, keywords: tuple[str, ...]) -> bool:
+    tokens = [
+        tok
+        for raw_tok in source.split()
+        if (tok := _STRAY_EDGE_PUNCT_RE.sub("", raw_tok).strip()) and tok != exclude_src
+    ]
+    if not tokens:
+        return False
+    filtered_source = " ".join(tokens)
+    for kw in keywords:
+        if " " in kw:
+            if kw in filtered_source:
+                return True
+        elif any(tok.startswith(kw) for tok in tokens):
+            return True
+    return False
+
+
+def _resolve_context_replacement(
+    src: str,
+    rule: ContextLoanwordRule,
+    current_caption: str,
+    context_text: str,
+    previous_text: str,
+) -> str:
+    sources: list[str] = [current_caption]
+    if context_text:
+        sources.extend(line.strip() for line in context_text.splitlines() if line.strip())
+    if previous_text:
+        sources.append(previous_text)
+
+    for source in sources:
+        for branch in rule.rules:
+            if _matches_context_source(source, src, branch.keywords):
+                return branch.replace
+    return rule.default
+
+
 def repair_caption(
     text: str,
     previous_text: str = "",
     *,
-    loanword_map: Mapping[str, str] | None = None,
+    loanword_map: Mapping[str, LoanwordEntry] | None = None,
+    context_text: str = "",
 ) -> str:
     """Apply always-on repetition collapse + overlap trim and optional pure-Tamil words."""
     if not text:
@@ -89,9 +198,32 @@ def repair_caption(
 
     # 2. Pure-Tamil words (optional): normalize English loanwords using Loanword map
     if loanword_map:
-        for src, dst in loanword_map.items():
+        normalized_map = parse_loanword_map(loanword_map)
+        direct_entries = sorted(
+            ((src, dst) for src, dst in normalized_map.items() if isinstance(dst, str)),
+            key=lambda kv: (len(kv[0].split()), len(kv[0])),
+            reverse=True,
+        )
+        for src, dst in direct_entries:
             pattern = rf"(?<!\S){re.escape(src)}(?=[.,!?;:\s]|$)"
             cleaned = re.sub(pattern, dst, cleaned)
+
+        context_entries = sorted(
+            (
+                (src, rule)
+                for src, rule in normalized_map.items()
+                if isinstance(rule, ContextLoanwordRule)
+            ),
+            key=lambda kv: (len(kv[0].split()), len(kv[0])),
+            reverse=True,
+        )
+        for src, rule in context_entries:
+            pattern = rf"(?<!\S){re.escape(src)}(?=[.,!?;:\s]|$)"
+            if not re.search(pattern, cleaned):
+                continue
+            chosen = _resolve_context_replacement(src, rule, cleaned, context_text, previous_text)
+            if chosen != src:
+                cleaned = re.sub(pattern, chosen, cleaned)
 
     # 3. Overlap trim (always on): remove boundary words repeated from previous chunk
     if previous_text:
@@ -155,6 +287,7 @@ def transcribe_chunk(
         raw_text,
         pending.previous_text,
         loanword_map=active_loanword_map,
+        context_text=pending.context_text,
     )
     return ChunkOutcome(
         caption=caption,
@@ -173,6 +306,7 @@ class CaptionStream:
         self._silence_samples = 0
         self._in_flight = False
         self._previous_text = ""
+        self._recent_captions: deque[str] = deque(maxlen=2)
         self._last_sent_text = ""
         self._last_sent_at = -1e9
         self._epoch = 0
@@ -193,6 +327,7 @@ class CaptionStream:
         self._silence_samples = 0
         self._in_flight = False
         self._previous_text = ""
+        self._recent_captions.clear()
         self._last_sent_text = ""
         self._last_sent_at = -1e9
         self._epoch += 1
@@ -256,6 +391,7 @@ class CaptionStream:
                 previous_text=self._previous_text,
                 reset_previous_after=True,
                 epoch=self._epoch,
+                context_text="\n".join(reversed(self._recent_captions)),
             )
 
         if max_chunk_cut:
@@ -271,6 +407,7 @@ class CaptionStream:
                 previous_text=self._previous_text,
                 reset_previous_after=False,
                 epoch=self._epoch,
+                context_text="\n".join(reversed(self._recent_captions)),
             )
 
         return None
@@ -291,6 +428,9 @@ class CaptionStream:
         self._previous_text = "" if pending.reset_previous_after else outcome.caption
         if not outcome.caption:
             return ""
+
+        if not self._recent_captions or self._recent_captions[-1] != outcome.caption:
+            self._recent_captions.append(outcome.caption)
 
         if (
             outcome.caption == self._last_sent_text

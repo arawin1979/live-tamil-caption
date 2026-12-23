@@ -132,6 +132,45 @@ class TestModelRuntime(unittest.IsolatedAsyncioTestCase):
             finally:
                 runtime.shutdown()
 
+    async def test_loads_phrase_and_context_rules_from_pure_tamil_json(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pt_path = root / "pure_tamil_words.json"
+            pt_path.write_text(
+                json.dumps(
+                    {
+                        "ஆர்டர் பண்ணு": "வரவழை",
+                        "ஆர்டர்": {
+                            "rules": [{"keywords": ["கோர்ட்"], "replace": "உத்தரவு"}],
+                            "default": "ஆர்டர்",
+                        },
+                    },
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+
+            runtime = ModelRuntime(
+                config_path=root / "config.json",
+                pure_tamil_path=pt_path,
+                model_loader=lambda _s, _d, _c: (
+                    lambda _audio: [DecodedPhrase("ஆர்டர் பண்ணு மற்றும் கோர்ட்ல ஆர்டர்")]
+                ),
+            )
+            await runtime.start()
+            try:
+                runtime.set_pure_tamil_words(True)
+                pending = PendingChunk(
+                    audio=np.full(1600, 0.05, dtype=np.float32),
+                    previous_text="",
+                    reset_previous_after=True,
+                    epoch=0,
+                )
+                outcome = await runtime.transcribe(pending)
+                self.assertEqual(outcome.caption, "வரவழை மற்றும் கோர்ட்ல உத்தரவு")
+            finally:
+                runtime.shutdown()
+
 
 if __name__ == "__main__":
     unittest.main()

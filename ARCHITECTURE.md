@@ -54,7 +54,7 @@ Deep in-process **module** (stdlib + `numpy` only) behind a small **interface** 
 - **Hallucination & Caption repair invariants:**
   - `< 0.003` RMS pre-inference silence gate skips `Transcriber` execution.
   - **Phrases** (`DecodedPhrase`) with `no_speech_prob > max_no_speech_prob` (`0.75` default) are dropped regardless of `avg_logprob`.
-  - **Repetition collapse** (3+ identical consecutive tokens) and **Overlap trim** (up to 4 boundary words) are always on; **Pure-Tamil words** replacement via the **Loanword map** (`pure_tamil_words.json`) is optional and off by default.
+  - **Repetition collapse** (3+ identical consecutive tokens) and **Overlap trim** (up to 4 boundary words) are always on; **Pure-Tamil words** replacement via the **Loanword map** (`pure_tamil_words.json`) is optional and off by default, applying longest-phrase-first matching and 2-caption **Session** topic disambiguation for polysemous words.
   - **Duplicate suppression** (`5.0s` window) blocks back-to-back identical **Hallucination** lines within the same **Session** while allowing genuine repeats later.
 
 ### 2. Single-GPU Model Runtime & Operator Store (`model_runtime.py`)
@@ -83,7 +83,7 @@ Zero-build ES **modules** served from `/static`:
 | File | Purpose |
 | :--- | :--- |
 | `config.json` (template: `config.example.json`) | Runtime settings (`model`, `pure_tamil_words`, `duplicate_suppress_seconds`, `max_no_speech_prob`); gitignored and auto-updated by UI actions. |
-| `pure_tamil_words.json` | Editable JSON map of English loanwords in Tamil script to native Tamil replacements. |
+| `pure_tamil_words.json` | Editable JSON **Loanword map** of English loanword words, phrases, and topic-context rules to native Tamil replacements. |
 | `requirements.txt` & `setup.ps1` | Single Python dependency manifest and Windows `.venv` / CUDA / `mkcert` setup script. |
 | `start-server.ps1` & `register-startup.ps1` | Registers and runs the `LiveTamilCaptions` Windows logon Scheduled Task (`pythonw.exe` or visible terminal). |
 

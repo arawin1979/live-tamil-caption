@@ -16,7 +16,9 @@ from caption_pipeline import (
     SILENCE_FLUSH_SAMPLES,
     CaptionConfig,
     CaptionStream,
+    ContextLoanwordRule,
     DecodedPhrase,
+    parse_loanword_map,
     repair_caption,
     transcribe_chunk,
 )
@@ -232,11 +234,14 @@ class TestCaptionPipeline(unittest.TestCase):
 
     def test_pure_tamil_words_json_file_entries(self) -> None:
         loanword_path = Path(__file__).resolve().parent.parent / "pure_tamil_words.json"
-        loanword_map = json.loads(loanword_path.read_text(encoding="utf-8"))
-        self.assertEqual(len(loanword_map), 104)
+        raw_map = json.loads(loanword_path.read_text(encoding="utf-8"))
+        loanword_map = parse_loanword_map(raw_map)
+        self.assertEqual(len(loanword_map), 122)
         self.assertTrue(
             all(
-                isinstance(k, str) and k.strip() and isinstance(v, str) and v.strip()
+                isinstance(k, str)
+                and k.strip()
+                and isinstance(v, (str, ContextLoanwordRule))
                 for k, v in loanword_map.items()
             )
         )
@@ -282,6 +287,52 @@ class TestCaptionPipeline(unittest.TestCase):
             ),
             "நீலம் கருப்பு இளஞ்சிவப்பு பழுப்பு காலை மாலை இரவு நேரம் தாமதமாக உதவி சந்தேகம் தவறு காரணம் முடிவு அனுமதி முக்கியம் தயார் சரி நன்றி தயவுசெய்து",
         )
+        # Option 1: Multi-word phrase matching (longest-phrase-first)
+        self.assertEqual(
+            repair_caption("ஃபுட் ஆர்டர் பண்ணு", loanword_map=loanword_map),
+            "உணவு வரவழை",
+        )
+        self.assertEqual(
+            repair_caption("டின்னர் ஆர்டர் பண்ணேன்", loanword_map=loanword_map),
+            "இரவு உணவு வரவழைத்தேன்",
+        )
+        self.assertEqual(
+            repair_caption("கோர்ட் ஆர்டர் வந்தது", loanword_map=loanword_map),
+            "நீதிமன்ற உத்தரவு வந்தது",
+        )
+        self.assertEqual(
+            repair_caption("ஆர்டர் போட்டாங்க", loanword_map=loanword_map),
+            "உத்தரவு போட்டார்கள்",
+        )
+        self.assertEqual(
+            repair_caption("ஆர்டரா வை", loanword_map=loanword_map),
+            "வரிசையாக வை",
+        )
+        self.assertEqual(
+            repair_caption("வெயிட் பண்ணுங்க கால் பண்ணு போன் கால்", loanword_map=loanword_map),
+            "காத்திருங்கள் அழை தொலைபேசி அழைப்பு",
+        )
+        # Option 2: Same-caption context disambiguation + fallback
+        self.assertEqual(
+            repair_caption("ரெஸ்டாரண்ட்ல ஆர்டர் வந்தாச்சு", loanword_map=loanword_map),
+            "ரெஸ்டாரண்ட்ல பதிவு வந்தாச்சு",
+        )
+        self.assertEqual(
+            repair_caption("கோர்ட்ல ஆர்டர் வந்தது", loanword_map=loanword_map),
+            "கோர்ட்ல உத்தரவு வந்தது",
+        )
+        self.assertEqual(
+            repair_caption("ஆபீஸ்ல ஆர்டர் வந்தது", loanword_map=loanword_map),
+            "ஆபீஸ்ல உத்தரவு வந்தது",
+        )
+        self.assertEqual(
+            repair_caption("நம்பர் ஆர்டர் பாரு", loanword_map=loanword_map),
+            "நம்பர் வரிசை பாரு",
+        )
+        self.assertEqual(
+            repair_caption("ஆர்டர் வந்தாச்சு", loanword_map=loanword_map),
+            "ஆர்டர் வந்தாச்சு",
+        )
         # Native Tamil words and excluded homographs must stay untouched
         self.assertEqual(
             repair_caption(
@@ -290,6 +341,42 @@ class TestCaptionPipeline(unittest.TestCase):
             ),
             "எல்லோரும் புட்டு வைப்பது சரி சாரி சேர் கால் வெயிட்",
         )
+
+    def test_session_context_disambiguates_across_pauses_and_resets(self) -> None:
+        loanword_path = Path(__file__).resolve().parent.parent / "pure_tamil_words.json"
+        loanword_map = parse_loanword_map(json.loads(loanword_path.read_text(encoding="utf-8")))
+        cfg = CaptionConfig(pure_tamil_words_enabled=True, loanword_map=loanword_map)
+        stream = CaptionStream()
+        speech = _pcm_bytes(0.05, MIN_FLUSH_SAMPLES)
+        silence = _pcm_bytes(0.0, SILENCE_FLUSH_SAMPLES)
+
+        stream.push_pcm16(speech)
+        first = stream.process_pcm16_sync(
+            silence, lambda _a: [DecodedPhrase("ரெஸ்டாரண்ட் போலாம்")], cfg, now=1.0
+        )
+        self.assertEqual(first, ["உணவகம் போலாம்"])
+
+        # After pause, standalone "ஆர்டர்" uses previous caption's food context
+        stream.push_pcm16(speech)
+        second = stream.process_pcm16_sync(
+            silence, lambda _a: [DecodedPhrase("ஆர்டர் வந்தாச்சா")], cfg, now=4.0
+        )
+        self.assertEqual(second, ["பதிவு வந்தாச்சா"])
+
+        # Current caption's legal keyword overrides previous food context
+        stream.push_pcm16(speech)
+        third = stream.process_pcm16_sync(
+            silence, lambda _a: [DecodedPhrase("கோர்ட்ல ஆர்டர் வந்தது")], cfg, now=7.0
+        )
+        self.assertEqual(third, ["கோர்ட்ல உத்தரவு வந்தது"])
+
+        # Session reset clears previous topic context
+        stream.reset()
+        stream.push_pcm16(speech)
+        fourth = stream.process_pcm16_sync(
+            silence, lambda _a: [DecodedPhrase("ஆர்டர் வந்தாச்சு")], cfg, now=10.0
+        )
+        self.assertEqual(fourth, ["ஆர்டர் வந்தாச்சு"])
 
 
 if __name__ == "__main__":

@@ -18,8 +18,10 @@ from caption_pipeline import (
     SAMPLE_RATE,
     CaptionConfig,
     ChunkOutcome,
+    ContextLoanwordRule,
     PendingChunk,
     Transcriber,
+    parse_loanword_map,
     transcribe_chunk,
 )
 
@@ -147,15 +149,13 @@ class ModelRuntime:
             except Exception as exc:
                 logger.warning("Could not save %s: %s", self._config_path.name, exc)
 
-    def _read_pure_tamil_file(self) -> dict[str, str]:
-        loanword_map: dict[str, str] = {}
+    def _read_pure_tamil_file(self) -> dict[str, str | ContextLoanwordRule]:
+        loanword_map: dict[str, str | ContextLoanwordRule] = {}
         if self._pure_tamil_path.exists():
             try:
                 custom = json.loads(self._pure_tamil_path.read_text(encoding="utf-8"))
                 if isinstance(custom, dict):
-                    for k, v in custom.items():
-                        if isinstance(k, str) and isinstance(v, str) and k.strip():
-                            loanword_map[k.strip()] = v.strip()
+                    loanword_map = parse_loanword_map(custom)
             except Exception as exc:
                 logger.warning("Could not read %s: %s", self._pure_tamil_path.name, exc)
         return loanword_map
