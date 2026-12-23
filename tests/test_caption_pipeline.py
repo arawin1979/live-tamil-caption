@@ -240,10 +240,24 @@ class TestCaptionPipeline(unittest.TestCase):
             ),
             "கணவர் மனைவி சிவப்பு தட்டு கிண்ணம் நேராக இடது வலது வெள்ளை பச்சை மஞ்சள்",
         )
+        self.assertEqual(
+            repair_caption(
+                "ரெஸ்டாரண்ட் ஃபுட் சப்போர்ட் பிரேக்ஃபாஸ்ட் மீல்ஸ் டின்னர் காலேஜ்",
+                loanword_map=loanword_map,
+            ),
+            "உணவகம் உணவு ஆதரவு காலை உணவு மதிய உணவு இரவு உணவு கல்லூரி",
+        )
+        self.assertEqual(
+            repair_caption(
+                "ரெஸ்டாரன்ட் புட் பிரேக்பாஸ்ட் ப்ரேக்பாஸ்ட்",
+                loanword_map=loanword_map,
+            ),
+            "உணவகம் உணவு காலை உணவு காலை உணவு",
+        )
         # Native Tamil words starting with similar prefixes must stay untouched
         self.assertEqual(
-            repair_caption("எல்லோரும் இதை வைப்பது சரி", loanword_map=loanword_map),
-            "எல்லோரும் இதை வைப்பது சரி",
+            repair_caption("எல்லோரும் புட்டு வைப்பது சரி", loanword_map=loanword_map),
+            "எல்லோரும் புட்டு வைப்பது சரி",
         )
 
 
