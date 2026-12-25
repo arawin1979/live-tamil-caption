@@ -237,7 +237,8 @@ class TestCaptionPipeline(unittest.TestCase):
         loanword_path = Path(__file__).resolve().parent.parent / "pure_tamil_words.json"
         raw_map = json.loads(loanword_path.read_text(encoding="utf-8"))
         loanword_map = parse_loanword_map(raw_map)
-        self.assertEqual(len(loanword_map), 129)
+        self.assertEqual(len(loanword_map), 181)
+        self.assertEqual(len(raw_map), len(loanword_map))
         self.assertTrue(
             all(
                 isinstance(k, str)
@@ -344,10 +345,17 @@ class TestCaptionPipeline(unittest.TestCase):
         # Native Tamil words and excluded homographs must stay untouched
         self.assertEqual(
             repair_caption(
-                "எல்லோரும் புட்டு வைப்பது சரி சாரி சேர் கால் வெயிட்",
+                "எல்லோரும் புட்டு வைப்பது சரி சாரி சேர் கால் வெயிட் எண்டு மாமா மாம்பழம்",
                 loanword_map=loanword_map,
             ),
-            "எல்லோரும் புட்டு வைப்பது சரி சாரி சேர் கால் வெயிட்",
+            "எல்லோரும் புட்டு வைப்பது சரி சாரி சேர் கால் வெயிட் எண்டு மாமா மாம்பழம்",
+        )
+        self.assertEqual(
+            repair_caption(
+                "மாம் டாட் ஸ்டார்ட் பண்ணலாம் எண்ட் ஆச்சு என்கொயரி கன்பியூஸ் பண்ணாத சிச்சுவேஷன்ல எண்ட்",
+                loanword_map=loanword_map,
+            ),
+            "அம்மா அப்பா தொடங்கலாம் முடிந்தது விசாரணை குழப்பாதே சூழ்நிலையில் முடிவு",
         )
 
     def test_session_context_disambiguates_across_pauses_and_resets(self) -> None:
