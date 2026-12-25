@@ -246,7 +246,7 @@ class TestCaptionPipeline(unittest.TestCase):
 
         raw_map = json.loads(raw_text, object_pairs_hook=_no_duplicate_keys)
         loanword_map = parse_loanword_map(raw_map)
-        self.assertEqual(len(loanword_map), 317)
+        self.assertEqual(len(loanword_map), 360)
         self.assertEqual(len(raw_map), len(loanword_map))
         self.assertTrue(
             all(
@@ -354,10 +354,10 @@ class TestCaptionPipeline(unittest.TestCase):
         # Native Tamil words and excluded homographs must stay untouched
         self.assertEqual(
             repair_caption(
-                "எல்லோரும் புட்டு வைப்பது சரி சாரி சேர் கால் வெயிட் எண்டு மாமா மாம்பழம் போர் மணி",
+                "எல்லோரும் புட்டு வைப்பது சரி சாரி சேர் கால் வெயிட் எண்டு மாமா மாம்பழம் போர் மணி அவர்",
                 loanword_map=loanword_map,
             ),
-            "எல்லோரும் புட்டு வைப்பது சரி சாரி சேர் கால் வெயிட் எண்டு மாமா மாம்பழம் போர் மணி",
+            "எல்லோரும் புட்டு வைப்பது சரி சாரி சேர் கால் வெயிட் எண்டு மாமா மாம்பழம் போர் மணி அவர்",
         )
         self.assertEqual(
             repair_caption(
@@ -413,6 +413,50 @@ class TestCaptionPipeline(unittest.TestCase):
                 loanword_map=loanword_map,
             ),
             "திருமணம் பிறந்தநாள் விழா விருந்தினர் அண்டை வீட்டார் சகோதரர் சகோதரி பரிசு உடை தகவல் பெட்டி பால் சர்க்கரை உப்பு எண்ணெய் காய்கறிகள் பழங்கள்",
+        )
+        # Court & Divorce
+        self.assertEqual(
+            repair_caption(
+                "கோர்ட் டைவர்ஸ் டிவோர்ஸ்",
+                loanword_map=loanword_map,
+            ),
+            "நீதிமன்றம் விவாகரத்து விவாகரத்து",
+        )
+        # Second (time vs ordinal)
+        self.assertEqual(
+            repair_caption(
+                "ஒரு செகண்ட் ஒன் செகண்ட் செகண்ட்ஸ்",
+                loanword_map=loanword_map,
+            ),
+            "ஒரு வினாடி ஒரு வினாடி வினாடிகள்",
+        )
+        self.assertEqual(
+            repair_caption("செகண்ட் டைம்", loanword_map=loanword_map),
+            "இரண்டாவது முறை",
+        )
+        self.assertEqual(
+            repair_caption("செகண்ட் மாடி", loanword_map=loanword_map),
+            "இரண்டாவது மாடி",
+        )
+        # Hour (homograph-safe phrases for அவர்)
+        self.assertEqual(
+            repair_caption(
+                "ஹவர் ஒன் அவர் ஹாஃப் அன் அவர் டூ அவர்ஸ் ரெண்டு ஹவர்",
+                loanword_map=loanword_map,
+            ),
+            "மணி நேரம் ஒரு மணி நேரம் அரை மணி நேரம் இரண்டு மணி நேரம் இரண்டு மணி நேரம்",
+        )
+        self.assertEqual(
+            repair_caption("அவர் வந்தார்", loanword_map=loanword_map),
+            "அவர் வந்தார்",
+        )
+        # Minute
+        self.assertEqual(
+            repair_caption(
+                "மினிட் மினிட்ஸ் ஒன் மினிட் ஃபைவ் மினிட்ஸ் டென் மினிட்ஸ்",
+                loanword_map=loanword_map,
+            ),
+            "நிமிடம் நிமிடங்கள் ஒரு நிமிடம் ஐந்து நிமிடங்கள் பத்து நிமிடங்கள்",
         )
 
     def test_session_context_disambiguates_across_pauses_and_resets(self) -> None:
