@@ -374,8 +374,13 @@
         // Sync dropdown options, active Model, and switching lock from the 2-second stats poll.
         operatorController.applySnapshot(d.operator || d.model);
 
+        const modelStateTag = d.model.switching
+          ? (d.model.model_loaded ? " [switching...]" : " [loading model...]")
+          : (!d.model.model_loaded
+              ? ` [load failed${d.model.load_error ? `: ${d.model.load_error}` : ""}]`
+              : "");
         document.getElementById("metaLine").textContent =
-          `Model: ${d.model.name} (${d.model.compute_type})${d.model.switching ? " [switching...]" : ""} | Uptime: ${formatUptime(d.uptime_seconds)}`;
+          `Model: ${d.model.name} (${d.model.compute_type})${modelStateTag} | Uptime: ${formatUptime(d.uptime_seconds)}`;
 
         const latMs = d.pipeline.last_inference_ms;
         document.getElementById("latencyVal").textContent = `${latMs.toFixed(0)} ms`;

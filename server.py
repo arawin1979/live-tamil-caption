@@ -134,8 +134,21 @@ def create_cuda_model_loader():
     def load_model(source: str, device: str, compute_type: str) -> Transcriber:
         _configure_nvidia_dll_paths()
         from faster_whisper import WhisperModel
+        from faster_whisper.utils import download_model
 
-        model = WhisperModel(source, device=device, compute_type=compute_type)
+        if os.path.isdir(source):
+            model_path = source
+        else:
+            try:
+                model_path = download_model(source, local_files_only=True)
+            except Exception:
+                logger.info(
+                    "Model '%s' not found in local cache; downloading from Hugging Face...",
+                    source,
+                )
+                model_path = download_model(source, local_files_only=False)
+
+        model = WhisperModel(model_path, device=device, compute_type=compute_type)
 
         def transcribe(audio: np.ndarray) -> list[DecodedPhrase]:
             segments, _info = model.transcribe(
@@ -203,6 +216,22 @@ def create_app(
             logger.warning("NVML unavailable (%s); GPU stats disabled.", exc)
             nvml_handle = None
 
+    async def broadcast_status(status: str, model_id: str) -> None:
+        if status == "switching":
+            for stream in active_sessions.values():
+                stream.reset()
+        payload = {
+            "type": "status",
+            "status": status,
+            "model": model_id,
+            "operator": app_runtime.operator_snapshot(),
+        }
+        for ws in list(active_sessions):
+            try:
+                await ws.send_json(payload)
+            except Exception:
+                active_sessions.pop(ws, None)
+
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         _configure_nvidia_dll_paths()
@@ -211,14 +240,31 @@ def create_app(
         psutil.cpu_percent(interval=None)
         process.cpu_percent(interval=None)
         init_nvml()
-        await app_runtime.start()
-        yield
-        app_runtime.shutdown()
-        if nvml_handle is not None and pynvml is not None:
+
+        async def _startup_load() -> None:
             try:
-                pynvml.nvmlShutdown()
+                await app_runtime.start(on_status_change=broadcast_status)
             except Exception:
+                # Error is already logged and stored in app_runtime.operator_snapshot()["load_error"].
+                # Keep the HTTP server & /stats dashboard running so the Operator can view logs or switch Models.
                 pass
+
+        startup_task = asyncio.create_task(_startup_load())
+        try:
+            yield
+        finally:
+            if not startup_task.done():
+                startup_task.cancel()
+                try:
+                    await startup_task
+                except (asyncio.CancelledError, Exception):
+                    pass
+            app_runtime.shutdown()
+            if nvml_handle is not None and pynvml is not None:
+                try:
+                    pynvml.nvmlShutdown()
+                except Exception:
+                    pass
 
     app = FastAPI(title="Live Tamil Captions", lifespan=lifespan)
     if STATIC_DIR.is_dir():
@@ -242,22 +288,6 @@ def create_app(
                 elapsed_ms,
             )
         return response
-
-    async def broadcast_status(status: str, model_id: str) -> None:
-        if status == "switching":
-            for stream in active_sessions.values():
-                stream.reset()
-        payload = {
-            "type": "status",
-            "status": status,
-            "model": model_id,
-            "operator": app_runtime.operator_snapshot(),
-        }
-        for ws in list(active_sessions):
-            try:
-                await ws.send_json(payload)
-            except Exception:
-                active_sessions.pop(ws, None)
 
     @app.get("/")
     async def get_index():
@@ -394,10 +424,15 @@ def create_app(
         logger.info("Session connected from %s", websocket.client)
 
         snap = app_runtime.operator_snapshot()
+        initial_status = (
+            "switching"
+            if snap["switching"]
+            else ("ready" if snap["model_loaded"] else "error")
+        )
         await websocket.send_json(
             {
                 "type": "status",
-                "status": "switching" if snap["switching"] else "ready",
+                "status": initial_status,
                 "model": snap["current_model"],
                 "operator": snap,
             }

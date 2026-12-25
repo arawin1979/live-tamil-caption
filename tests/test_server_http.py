@@ -7,6 +7,9 @@ import logging
 import logging.config
 import sys
 import tempfile
+import threading
+import time
+import types
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -14,6 +17,15 @@ from unittest import mock
 import numpy as np
 
 FASTAPI_AVAILABLE = importlib.util.find_spec("fastapi") is not None
+
+
+def _wait_until_model_loaded(client, timeout: float = 2.0) -> None:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if client.get("/health").json().get("model_loaded"):
+            return
+        time.sleep(0.005)
+    raise AssertionError("Timed out waiting for background model startup")
 
 
 @unittest.skipUnless(FASTAPI_AVAILABLE, "fastapi not installed in active interpreter")
@@ -41,6 +53,7 @@ class TestServerHttpAndWebSocket(unittest.TestCase):
             app = create_app(runtime, enable_file_logging=False, enable_nvml=False)
 
             with TestClient(app) as client:
+                _wait_until_model_loaded(client)
                 with self.assertLogs("live-tamil-caption", level="INFO") as logs:
                     res_health = client.get("/health")
                     self.assertEqual(res_health.status_code, 200)
@@ -132,6 +145,7 @@ class TestServerHttpAndWebSocket(unittest.TestCase):
             app = create_app(runtime, enable_file_logging=False, enable_nvml=False)
 
             with TestClient(app) as client:
+                _wait_until_model_loaded(client)
                 with client.websocket_connect("/ws") as ws1:
                     self.assertEqual(ws1.receive_json()["type"], "status")
                     self.assertEqual(client.get("/api/stats").json()["pipeline"]["active_sessions"], 1)
@@ -141,6 +155,115 @@ class TestServerHttpAndWebSocket(unittest.TestCase):
                         self.assertEqual(
                             client.get("/api/stats").json()["pipeline"]["active_sessions"], 1
                         )
+
+    def test_stats_and_health_respond_while_initial_model_loads(self) -> None:
+        from fastapi.testclient import TestClient
+
+        from caption_pipeline import DecodedPhrase
+        from model_runtime import ModelRuntime
+        from server import create_app
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            started = threading.Event()
+            release = threading.Event()
+
+            def gated_loader(source: str, _device: str, _compute: str):
+                started.set()
+                release.wait(timeout=5.0)
+                return lambda _audio: [DecodedPhrase(f"தமிழ் ({source})")]
+
+            runtime = ModelRuntime(
+                config_path=root / "config.json",
+                pure_tamil_path=root / "pure_tamil_words.json",
+                model_loader=gated_loader,
+            )
+            app = create_app(runtime, enable_file_logging=False, enable_nvml=False)
+
+            try:
+                with TestClient(app) as client:
+                    self.assertTrue(started.wait(timeout=2.0))
+                    self.assertFalse(release.is_set())
+
+                    self.assertEqual(client.get("/stats").status_code, 200)
+                    self.assertEqual(
+                        client.get("/health").json(),
+                        {"status": "ok", "model_loaded": False},
+                    )
+                    stats_snap = client.get("/api/stats").json()["operator"]
+                    self.assertTrue(stats_snap["switching"])
+                    self.assertFalse(stats_snap["model_loaded"])
+
+                    self.assertEqual(
+                        client.post("/api/model", json={"model": "medium"}).status_code,
+                        409,
+                    )
+
+                    with client.websocket_connect("/ws") as ws:
+                        first = ws.receive_json()
+                        self.assertEqual(first["type"], "status")
+                        self.assertEqual(first["status"], "switching")
+                        self.assertFalse(first["operator"]["model_loaded"])
+
+                        release.set()
+                        ready = ws.receive_json()
+                        self.assertEqual(ready["type"], "status")
+                        self.assertEqual(ready["status"], "ready")
+                        self.assertTrue(ready["operator"]["model_loaded"])
+            finally:
+                release.set()
+
+
+@unittest.skipUnless(FASTAPI_AVAILABLE, "fastapi not installed in active interpreter")
+class TestCudaModelLoaderCacheFirst(unittest.TestCase):
+    def test_uses_local_cache_first_and_falls_back_on_cache_miss(self) -> None:
+        from server import create_cuda_model_loader
+
+        download_calls: list[tuple[str, bool]] = []
+        whisper_calls: list[tuple[str, str, str]] = []
+
+        def fake_download_cache_hit(source: str, *, local_files_only: bool = False) -> str:
+            download_calls.append((source, local_files_only))
+            return "/cached/large-v3"
+
+        class FakeWhisperModel:
+            def __init__(self, model_path: str, *, device: str, compute_type: str) -> None:
+                whisper_calls.append((model_path, device, compute_type))
+
+        fake_fw = types.ModuleType("faster_whisper")
+        fake_fw.WhisperModel = FakeWhisperModel
+        fake_fw_utils = types.ModuleType("faster_whisper.utils")
+        fake_fw_utils.download_model = fake_download_cache_hit
+
+        with mock.patch.dict(
+            sys.modules,
+            {"faster_whisper": fake_fw, "faster_whisper.utils": fake_fw_utils},
+        ):
+            loader = create_cuda_model_loader()
+            loader("large-v3", "cuda", "int8_float16")
+
+        self.assertEqual(download_calls, [("large-v3", True)])
+        self.assertEqual(whisper_calls, [("/cached/large-v3", "cuda", "int8_float16")])
+
+        download_calls.clear()
+        whisper_calls.clear()
+
+        def fake_download_cache_miss(source: str, *, local_files_only: bool = False) -> str:
+            download_calls.append((source, local_files_only))
+            if local_files_only:
+                raise FileNotFoundError("not in local cache")
+            return "/downloaded/medium"
+
+        fake_fw_utils.download_model = fake_download_cache_miss
+        with mock.patch.dict(
+            sys.modules,
+            {"faster_whisper": fake_fw, "faster_whisper.utils": fake_fw_utils},
+        ):
+            loader = create_cuda_model_loader()
+            loader("medium", "cuda", "int8_float16")
+
+        self.assertEqual(download_calls, [("medium", True), ("medium", False)])
+        self.assertEqual(whisper_calls, [("/downloaded/medium", "cuda", "int8_float16")])
 
 
 if __name__ == "__main__":

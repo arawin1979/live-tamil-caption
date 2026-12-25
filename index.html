@@ -348,7 +348,13 @@
       },
     });
 
-    operatorController.refresh().catch(() => {});
+    operatorController.refresh().then((snap) => {
+      if (snap && snap.switching && !snap.model_loaded) {
+        setStatus(`Loading ${snap.current_model || "model"}...`, "loading");
+      } else if (snap && !snap.switching && !snap.model_loaded) {
+        setStatus("Model load error", "error");
+      }
+    }).catch(() => {});
 
     function updateFontSize(delta) {
       fontSize = Math.min(MAX_FONT_PX, Math.max(MIN_FONT_PX, fontSize + delta));
@@ -493,7 +499,8 @@
                 operatorController.applySnapshot(msg.operator);
               }
               if (msg.status === "switching") {
-                setStatus(`Switching to ${msg.model || "model"}...`, "loading");
+                const verb = msg.operator && !msg.operator.model_loaded ? "Loading" : "Switching to";
+                setStatus(`${verb} ${msg.model || "model"}...`, "loading");
               } else if (msg.status === "ready") {
                 setStatus(isRunning ? "Listening (ta)" : "Idle", isRunning ? "live" : "idle");
               } else if (msg.status === "error") {
@@ -591,7 +598,13 @@
       settingsBtn.setAttribute("aria-expanded", String(!nextHidden));
       // Refresh active Model state when opening the drawer while idle (no WebSocket open).
       if (!nextHidden && !ws) {
-        operatorController.refresh().catch(() => {});
+        operatorController.refresh().then((snap) => {
+      if (snap && snap.switching && !snap.model_loaded) {
+        setStatus(`Loading ${snap.current_model || "model"}...`, "loading");
+      } else if (snap && !snap.switching && !snap.model_loaded) {
+        setStatus("Model load error", "error");
+      }
+    }).catch(() => {});
       }
     });
   </script>

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -169,6 +170,74 @@ class TestModelRuntime(unittest.IsolatedAsyncioTestCase):
                 outcome = await runtime.transcribe(pending)
                 self.assertEqual(outcome.caption, "வரவழை மற்றும் கோர்ட்ல உத்தரவு")
             finally:
+                runtime.shutdown()
+
+    async def test_start_tracks_switching_load_error_and_recovers_on_switch(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            started = threading.Event()
+            release = threading.Event()
+            calls: list[str] = []
+
+            def loader(source: str, _device: str, _compute: str):
+                calls.append(source)
+                if source == "large-v3":
+                    started.set()
+                    release.wait(timeout=2.0)
+                    raise RuntimeError("corrupt large-v3")
+                if source == "small":
+                    raise RuntimeError("corrupt small")
+                return lambda _audio: [DecodedPhrase(f"ok-{source}")]
+
+            runtime = ModelRuntime(
+                config_path=root / "config.json",
+                pure_tamil_path=root / "pure_tamil_words.json",
+                model_loader=loader,
+            )
+            statuses: list[tuple[str, str]] = []
+
+            async def on_status(status: str, model_id: str) -> None:
+                statuses.append((status, model_id))
+
+            start_task = asyncio.create_task(runtime.start(on_status_change=on_status))
+            try:
+                await asyncio.to_thread(started.wait, 2.0)
+                snap_loading = runtime.operator_snapshot()
+                self.assertTrue(snap_loading["switching"])
+                self.assertFalse(snap_loading["model_loaded"])
+                self.assertIsNone(snap_loading["load_error"])
+
+                with self.assertRaises(ModelSwitchConflictError):
+                    await runtime.switch_model("medium")
+
+                release.set()
+                with self.assertRaises(RuntimeError):
+                    await start_task
+
+                snap_err = runtime.operator_snapshot()
+                self.assertFalse(snap_err["switching"])
+                self.assertFalse(snap_err["model_loaded"])
+                self.assertIn("corrupt large-v3", snap_err["load_error"] or "")
+                self.assertEqual(statuses, [("switching", "large-v3"), ("error", "large-v3")])
+
+                with self.assertRaises(ModelSwitchFailedError):
+                    await runtime.switch_model("small")
+                # Must not re-attempt loading the broken initial large-v3 model
+                self.assertEqual(calls, ["large-v3", "small"])
+                self.assertIn("corrupt small", runtime.operator_snapshot()["load_error"] or "")
+
+                snap_ok = await runtime.switch_model("medium")
+                self.assertTrue(snap_ok["model_loaded"])
+                self.assertIsNone(snap_ok["load_error"])
+                self.assertEqual(snap_ok["current_model"], "medium")
+            finally:
+                release.set()
+                if not start_task.done():
+                    start_task.cancel()
+                    try:
+                        await start_task
+                    except BaseException:
+                        pass
                 runtime.shutdown()
 
 

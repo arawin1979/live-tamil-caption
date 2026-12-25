@@ -96,6 +96,7 @@ class ModelRuntime:
         self._transcriber: Transcriber | None = None
         self._switching = False
         self._target_model: str | None = None
+        self._load_error: str | None = None
 
         raw_cfg = self._read_config_file()
         saved_model = raw_cfg.get("model")
@@ -166,23 +167,48 @@ class ModelRuntime:
             self._executor = ThreadPoolExecutor(max_workers=1)
         return self._executor
 
-    async def start(self) -> None:
+    async def start(
+        self,
+        *,
+        on_status_change: Callable[[str, str], Awaitable[None]] | None = None,
+    ) -> None:
         """Load the configured Model on the single-worker GPU executor."""
-        executor = self._ensure_executor()
-        source = self._catalog[self._model_name]["source"]
-        logger.info(
-            "Loading faster-whisper model '%s' (%s, device=%s, compute_type=%s)...",
-            self._model_name,
-            source,
-            self._device,
-            self._compute_type,
-        )
-        loop = asyncio.get_running_loop()
-        self._transcriber = await loop.run_in_executor(
-            executor,
-            lambda: self._model_loader(source, self._device, self._compute_type),
-        )
-        logger.info("Model loaded and ready for Tamil live captions.")
+        if self._transcriber is not None and not self._switching:
+            return
+        async with self._switch_lock:
+            if self._transcriber is not None:
+                return
+            self._switching = True
+            self._target_model = self._model_name
+            self._load_error = None
+            if on_status_change is not None:
+                await on_status_change("switching", self._model_name)
+            try:
+                executor = self._ensure_executor()
+                source = self._catalog[self._model_name]["source"]
+                logger.info(
+                    "Loading faster-whisper model '%s' (%s, device=%s, compute_type=%s)...",
+                    self._model_name,
+                    source,
+                    self._device,
+                    self._compute_type,
+                )
+                loop = asyncio.get_running_loop()
+                self._transcriber = await loop.run_in_executor(
+                    executor,
+                    lambda: self._model_loader(source, self._device, self._compute_type),
+                )
+                logger.info("Model loaded and ready for Tamil live captions.")
+            except Exception as exc:
+                self._load_error = str(exc)
+                logger.exception("Initial model '%s' load failed: %s", self._model_name, exc)
+                raise
+            finally:
+                self._switching = False
+                self._target_model = None
+                if on_status_change is not None:
+                    status = "ready" if self._transcriber is not None else "error"
+                    await on_status_change(status, self._model_name)
 
     def shutdown(self) -> None:
         """Release executor and model reference cleanly (ADR 0001)."""
@@ -220,21 +246,28 @@ class ModelRuntime:
             self._compute_type,
         )
         # Unload and collect before loading the next model so 4 GB VRAM is never contended.
+        had_previous = self._transcriber is not None
         self._transcriber = None
         gc.collect()
         try:
             self._transcriber = self._model_loader(new_source, self._device, self._compute_type)
         except Exception as exc:
             logger.exception("Failed to load model '%s': %s", target_model, exc)
-            try:
-                prev_source = self._catalog[prev_model]["source"]
-                self._transcriber = self._model_loader(prev_source, self._device, self._compute_type)
-                logger.info("Restored previous model '%s' after switch failure.", prev_model)
-            except Exception as restore_exc:
-                logger.exception(
-                    "Failed to restore previous model '%s': %s", prev_model, restore_exc
-                )
+            self._load_error = str(exc)
+            if had_previous:
+                try:
+                    prev_source = self._catalog[prev_model]["source"]
+                    self._transcriber = self._model_loader(prev_source, self._device, self._compute_type)
+                    self._load_error = None
+                    logger.info("Restored previous model '%s' after switch failure.", prev_model)
+                except Exception as restore_exc:
+                    self._load_error = str(restore_exc)
+                    logger.exception(
+                        "Failed to restore previous model '%s': %s", prev_model, restore_exc
+                    )
             raise
+
+        self._load_error = None
 
         self._model_name = target_model
         self._recent_latencies_ms.clear()
@@ -314,6 +347,7 @@ class ModelRuntime:
             "switching": self._switching,
             "target_model": self._target_model,
             "model_loaded": self._transcriber is not None,
+            "load_error": self._load_error,
             "pure_tamil_words": self._pure_tamil_enabled,
             "models": models,
             "available_models": models,
