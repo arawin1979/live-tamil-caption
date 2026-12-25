@@ -235,9 +235,18 @@ class TestCaptionPipeline(unittest.TestCase):
 
     def test_pure_tamil_words_json_file_entries(self) -> None:
         loanword_path = Path(__file__).resolve().parent.parent / "pure_tamil_words.json"
-        raw_map = json.loads(loanword_path.read_text(encoding="utf-8"))
+        raw_text = loanword_path.read_text(encoding="utf-8")
+
+        def _no_duplicate_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
+            out: dict[str, object] = {}
+            for k, v in pairs:
+                self.assertNotIn(k, out, f"Duplicate JSON key: {k}")
+                out[k] = v
+            return out
+
+        raw_map = json.loads(raw_text, object_pairs_hook=_no_duplicate_keys)
         loanword_map = parse_loanword_map(raw_map)
-        self.assertEqual(len(loanword_map), 181)
+        self.assertEqual(len(loanword_map), 317)
         self.assertEqual(len(raw_map), len(loanword_map))
         self.assertTrue(
             all(
@@ -345,10 +354,10 @@ class TestCaptionPipeline(unittest.TestCase):
         # Native Tamil words and excluded homographs must stay untouched
         self.assertEqual(
             repair_caption(
-                "எல்லோரும் புட்டு வைப்பது சரி சாரி சேர் கால் வெயிட் எண்டு மாமா மாம்பழம்",
+                "எல்லோரும் புட்டு வைப்பது சரி சாரி சேர் கால் வெயிட் எண்டு மாமா மாம்பழம் போர் மணி",
                 loanword_map=loanword_map,
             ),
-            "எல்லோரும் புட்டு வைப்பது சரி சாரி சேர் கால் வெயிட் எண்டு மாமா மாம்பழம்",
+            "எல்லோரும் புட்டு வைப்பது சரி சாரி சேர் கால் வெயிட் எண்டு மாமா மாம்பழம் போர் மணி",
         )
         self.assertEqual(
             repair_caption(
@@ -356,6 +365,54 @@ class TestCaptionPipeline(unittest.TestCase):
                 loanword_map=loanword_map,
             ),
             "அம்மா அப்பா தொடங்கலாம் முடிந்தது விசாரணை குழப்பாதே சூழ்நிலையில் முடிவு",
+        )
+        # Plan entries
+        self.assertEqual(
+            repair_caption(
+                "பிளான் ப்ளான் பண்ணலாம் பிளான் பண்ணுங்க பிளானிங்",
+                loanword_map=loanword_map,
+            ),
+            "திட்டம் திட்டமிடலாம் திட்டமிடுங்கள் திட்டமிடல்",
+        )
+        # Group A: Everyday actions & conversation
+        self.assertEqual(
+            repair_caption(
+                "கேன்சல் ஆயிடுச்சு கன்ஃபார்ம் பண்ணு ட்ரை பண்ணுங்க சேஞ்ச் பண்ணு ஐடியா பிராமிஸ் சீக்ரெட் டீடெய்ல்ஸ் நியூஸ் மேட்டர்",
+                loanword_map=loanword_map,
+            ),
+            "ரத்தானது உறுதிப்படுத்து முயற்சி செய்யுங்கள் மாற்று யோசனை சத்தியம் ரகசியம் விவரங்கள் செய்தி விஷயம்",
+        )
+        # Group B: Feelings & reactions
+        self.assertEqual(
+            repair_caption(
+                "ஹேப்பியா ஷாக் ஆயிட்டேன் சீரியஸா கேர்ஃபுல்லா சேஃபா டயர்டா பிஸியா போர் அடிக்குது ஃபீல் பண்ணாத",
+                loanword_map=loanword_map,
+            ),
+            "மகிழ்ச்சியாக அதிர்ச்சியாகிவிட்டேன் தீவிரமாக கவனமாக பாதுகாப்பாக சோர்வாக வேலையாக சலிப்பாக இருக்கிறது வருத்தப்படாதே",
+        )
+        # Group C: Time, travel & work (including context-sensitive வீக்)
+        self.assertEqual(
+            repair_caption(
+                "ஆஃப்டர்நூன் நெக்ஸ்ட் வீக் மந்த் இயர் லீவ் ட்ரிப் டூர் டிராஃபிக் ரோடு ஸ்ட்ரீட் ஏரியா வில்லேஜ் வொர்க் மீட்டிங் சேலரி லோன் பிரைஸ்",
+                loanword_map=loanword_map,
+            ),
+            "மதியம் அடுத்த வாரம் மாதம் வருடம் விடுமுறை பயணம் சுற்றுலா போக்குவரத்து நெரிசல் சாலை தெரு பகுதி கிராமம் வேலை கூட்டம் சம்பளம் கடன் விலை",
+        )
+        self.assertEqual(
+            repair_caption("வீக்", loanword_map=loanword_map),
+            "வாரம்",
+        )
+        self.assertEqual(
+            repair_caption("உடம்பு வீக்", loanword_map=loanword_map),
+            "உடம்பு பலவீனம்",
+        )
+        # Group D: Family events & household
+        self.assertEqual(
+            repair_caption(
+                "மேரேஜ் பர்த்டே ஃபங்ஷன் கெஸ்ட் நெய்பர்ஸ் பிரதர் சிஸ்டர் கிஃப்ட் டிரஸ் மெசேஜ் பாக்ஸ் மில்க் சுகர் சால்ட் ஆயில் வெஜிடபிள்ஸ் ஃப்ரூட்ஸ்",
+                loanword_map=loanword_map,
+            ),
+            "திருமணம் பிறந்தநாள் விழா விருந்தினர் அண்டை வீட்டார் சகோதரர் சகோதரி பரிசு உடை தகவல் பெட்டி பால் சர்க்கரை உப்பு எண்ணெய் காய்கறிகள் பழங்கள்",
         )
 
     def test_session_context_disambiguates_across_pauses_and_resets(self) -> None:
