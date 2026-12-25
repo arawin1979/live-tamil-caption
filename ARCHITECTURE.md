@@ -70,7 +70,7 @@ Deep **module** owning `ModelRuntime`, single-GPU serialization, and **Operator*
 Thin FastAPI/Uvicorn transport **module** with **zero import-time side effects**.
 
 - `configure_logging()` / `build_logging_config()` apply a standard `dictConfig` schema (`10 MB × 5` rotating `logs/server.log` + console when `sys.stderr` is present, safe under `pythonw.exe`).
-- `create_app()` mounts `/static`, wires HTTP routes and `/ws` (creating one `CaptionStream` per active **Session** and resetting **Sessions** during **Model** swaps), and polls concrete `psutil` / NVML host stats without a speculative single-**adapter** telemetry **seam**.
+- `create_app()` mounts `/static`, wires HTTP routes and `/ws` (creating one `CaptionStream` per active **Session**, resetting **Sessions** during **Model** swaps, and discarding audio while no **Model** is active), starts non-blocking background **Model** warmup with offline-first cache resolution and boot auto-retry (ADR 0005), and polls concrete `psutil` / NVML host stats without a speculative single-**adapter** telemetry **seam**.
 
 ### 4. Browser Modules (`static/`, `index.html`, `stats.html`)
 Zero-build ES **modules** served from `/static`:
@@ -99,4 +99,4 @@ The **interface is the test surface** — automated tests run offline without a 
 ## Related Docs
 
 - [GLOSSARY.md](GLOSSARY.md) — Domain terminology (**Viewer**, **Operator**, **Session**, **Chunk**, **Overlap**, **Caption**, **Model**, **Hallucination**, **Repetition collapse**, **Overlap trim**, **Pure-Tamil words**, **Loanword map**, **Homograph**).
-- [adr/](adr/) — Architecture Decision Records ([0001](adr/0001-model-and-latency-tuning.md), [0002](adr/0002-in-process-nvml-performance-monitoring.md), [0003](adr/0003-keep-large-v3-over-tamil-finetune.md), [0004](adr/0004-rule-based-phrase-and-topic-loanword-disambiguation.md)).
+- [adr/](adr/) — Architecture Decision Records ([0001](adr/0001-model-and-latency-tuning.md), [0002](adr/0002-in-process-nvml-performance-monitoring.md), [0003](adr/0003-keep-large-v3-over-tamil-finetune.md), [0004](adr/0004-rule-based-phrase-and-topic-loanword-disambiguation.md), [0005](adr/0005-non-blocking-startup-and-offline-model-cache.md)).

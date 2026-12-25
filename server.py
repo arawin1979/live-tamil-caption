@@ -192,6 +192,8 @@ def create_app(
     *,
     enable_file_logging: bool = True,
     enable_nvml: bool = True,
+    startup_max_retries: int = 3,
+    startup_retry_delay_seconds: float = 30.0,
 ) -> FastAPI:
     """Build the FastAPI application around an injected or default ModelRuntime."""
     app_runtime = runtime or ModelRuntime(
@@ -242,12 +244,28 @@ def create_app(
         init_nvml()
 
         async def _startup_load() -> None:
-            try:
-                await app_runtime.start(on_status_change=broadcast_status)
-            except Exception:
-                # Error is already logged and stored in app_runtime.operator_snapshot()["load_error"].
-                # Keep the HTTP server & /stats dashboard running so the Operator can view logs or switch Models.
-                pass
+            initial_switches = app_runtime.manual_switch_count
+            max_attempts = 1 + max(0, startup_max_retries)
+            for attempt in range(1, max_attempts + 1):
+                if app_runtime.is_model_loaded or app_runtime.manual_switch_count != initial_switches:
+                    return
+                try:
+                    await app_runtime.start(on_status_change=broadcast_status)
+                    return
+                except Exception:
+                    if (
+                        attempt >= max_attempts
+                        or app_runtime.manual_switch_count != initial_switches
+                    ):
+                        return
+                    logger.info(
+                        "Retrying initial model '%s' load in %.1fs (retry %d/%d)...",
+                        app_runtime.model_name,
+                        startup_retry_delay_seconds,
+                        attempt,
+                        startup_max_retries,
+                    )
+                    await asyncio.sleep(startup_retry_delay_seconds)
 
         startup_task = asyncio.create_task(_startup_load())
         try:
@@ -442,7 +460,11 @@ def create_app(
 
         def schedule_next_chunk() -> None:
             nonlocal inference_task
-            if app_runtime.is_switching or active_sessions.get(websocket) is not stream:
+            if (
+                app_runtime.is_switching
+                or not app_runtime.is_model_loaded
+                or active_sessions.get(websocket) is not stream
+            ):
                 return
             next_pending = stream.pop_ready_chunk(now=time.monotonic())
             if next_pending is not None:
@@ -473,7 +495,7 @@ def create_app(
                 data = await websocket.receive_bytes()
                 if not data:
                     continue
-                if app_runtime.is_switching:
+                if app_runtime.is_switching or not app_runtime.is_model_loaded:
                     stream.reset()
                     continue
 

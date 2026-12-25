@@ -97,6 +97,7 @@ class ModelRuntime:
         self._switching = False
         self._target_model: str | None = None
         self._load_error: str | None = None
+        self._manual_switch_count = 0
 
         raw_cfg = self._read_config_file()
         saved_model = raw_cfg.get("model")
@@ -123,6 +124,14 @@ class ModelRuntime:
     @property
     def model_name(self) -> str:
         return self._model_name
+
+    @property
+    def is_model_loaded(self) -> bool:
+        return self._transcriber is not None
+
+    @property
+    def manual_switch_count(self) -> int:
+        return self._manual_switch_count
 
     def _read_config_file(self) -> dict:
         if self._config_path.exists():
@@ -292,6 +301,7 @@ class ModelRuntime:
             raise ModelSwitchConflictError("Model switch already in progress.")
 
         async with self._switch_lock:
+            self._manual_switch_count += 1
             self._switching = True
             self._target_model = target_model
             if on_status_change is not None:

@@ -15,7 +15,7 @@ _Avoid_: Admin, user
 ## Audio and captions
 
 **Session**:
-One live captioning run from Start to Stop on a **Viewer**'s screen, with at most one active **Session** per **Viewer** device. Stopping a **Session** or switching the **Model** clears unfinished audio, **Overlap**, **Duplicate suppression**, and recent-**Caption** topic context immediately.
+One live captioning run from Start to Stop on a **Viewer**'s screen, with at most one active **Session** per **Viewer** device. Stopping a **Session** or switching the **Model** clears unfinished audio, **Overlap**, **Duplicate suppression**, and recent-**Caption** topic context immediately, and audio arriving while no **Model** is active is discarded until one is ready.
 _Avoid_: Client, connection
 
 **Chunk**:
@@ -34,7 +34,7 @@ One line of Tamil text produced from the surviving **Phrases** of a single **Chu
 _Avoid_: Subtitle, transcript line
 
 **Model**:
-The speech recognition model that decodes a **Chunk** into **Phrases**; exactly one is active at a time.
+The speech recognition model that decodes a **Chunk** into **Phrases**; at most one is active at a time.
 _Avoid_: Engine
 
 **Hallucination**:

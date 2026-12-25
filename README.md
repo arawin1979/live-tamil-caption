@@ -65,6 +65,7 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the module and seam overview, [GLOSSA
 - [0002: Poll Host and GPU Telemetry In-Process via psutil and NVML](adr/0002-in-process-nvml-performance-monitoring.md)
 - [0003: Keep Whisper large-v3 over Tamil Fine-Tuned Medium for TV Audio](adr/0003-keep-large-v3-over-tamil-finetune.md)
 - [0004: Rule-Based Phrase and Topic Disambiguation for Pure-Tamil Words](adr/0004-rule-based-phrase-and-topic-loanword-disambiguation.md)
+- [0005: Bind HTTPS Immediately with Offline-First Background Model Warmup and Auto-Retry](adr/0005-non-blocking-startup-and-offline-model-cache.md)
 
 ## Running Tests
 

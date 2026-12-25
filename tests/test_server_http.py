@@ -213,6 +213,127 @@ class TestServerHttpAndWebSocket(unittest.TestCase):
             finally:
                 release.set()
 
+    def test_startup_auto_retry_discards_audio_while_unloaded_and_recovers(self) -> None:
+        from fastapi.testclient import TestClient
+
+        from caption_pipeline import DecodedPhrase, MIN_FLUSH_SAMPLES, SILENCE_FLUSH_SAMPLES
+        from model_runtime import ModelRuntime
+        from server import create_app
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            attempts = 0
+            first_failed = threading.Event()
+            allow_retry = threading.Event()
+
+            def flaky_loader(source: str, _device: str, _compute: str):
+                nonlocal attempts
+                attempts += 1
+                if attempts == 1:
+                    first_failed.set()
+                    raise RuntimeError("CUDA driver resetting")
+                allow_retry.wait(timeout=5.0)
+                return lambda _audio: [DecodedPhrase(f"தமிழ் ({source})")]
+
+            runtime = ModelRuntime(
+                config_path=root / "config.json",
+                pure_tamil_path=root / "pure_tamil_words.json",
+                model_loader=flaky_loader,
+            )
+            app = create_app(
+                runtime,
+                enable_file_logging=False,
+                enable_nvml=False,
+                startup_max_retries=2,
+                startup_retry_delay_seconds=0.02,
+            )
+
+            try:
+                with TestClient(app) as client:
+                    self.assertTrue(first_failed.wait(timeout=2.0))
+                    # Wait briefly so attempt 1 settles into error state before retry runs
+                    deadline = time.monotonic() + 2.0
+                    while time.monotonic() < deadline:
+                        snap = client.get("/api/stats").json()["operator"]
+                        if not snap["switching"] and not snap["model_loaded"]:
+                            break
+                        time.sleep(0.005)
+
+                    self.assertEqual(client.get("/stats").status_code, 200)
+                    with client.websocket_connect("/ws") as ws:
+                        status_msg = ws.receive_json()
+                        self.assertEqual(status_msg["type"], "status")
+                        self.assertIn(status_msg["status"], {"error", "switching"})
+                        self.assertFalse(status_msg["operator"]["model_loaded"])
+
+                        speech = (
+                            np.full(MIN_FLUSH_SAMPLES, 0.05, dtype=np.float32) * 32767.0
+                        ).astype(np.int16)
+                        silence = np.zeros(SILENCE_FLUSH_SAMPLES, dtype=np.int16)
+                        ws.send_bytes(speech.tobytes())
+                        ws.send_bytes(silence.tobytes())
+                        self.assertEqual(
+                            client.get("/api/stats").json()["pipeline"]["buffer_seconds"],
+                            0.0,
+                        )
+
+                        allow_retry.set()
+                        _wait_until_model_loaded(client)
+
+                        ws.send_bytes(speech.tobytes())
+                        ws.send_bytes(silence.tobytes())
+                        # Drain any status broadcast before caption
+                        msg = ws.receive_json()
+                        while msg.get("type") == "status":
+                            msg = ws.receive_json()
+                        self.assertEqual(msg, {"type": "caption", "text": "தமிழ் (large-v3)"})
+            finally:
+                allow_retry.set()
+
+    def test_operator_switch_cancels_remaining_startup_retries(self) -> None:
+        from fastapi.testclient import TestClient
+
+        from caption_pipeline import DecodedPhrase
+        from model_runtime import ModelRuntime
+        from server import create_app
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            calls: list[str] = []
+
+            def loader(source: str, _device: str, _compute: str):
+                calls.append(source)
+                if source == "large-v3":
+                    raise RuntimeError("bad large-v3")
+                return lambda _audio: [DecodedPhrase(f"தமிழ் ({source})")]
+
+            runtime = ModelRuntime(
+                config_path=root / "config.json",
+                pure_tamil_path=root / "pure_tamil_words.json",
+                model_loader=loader,
+            )
+            app = create_app(
+                runtime,
+                enable_file_logging=False,
+                enable_nvml=False,
+                startup_max_retries=3,
+                startup_retry_delay_seconds=0.5,
+            )
+
+            with TestClient(app) as client:
+                deadline = time.monotonic() + 2.0
+                while time.monotonic() < deadline:
+                    snap = client.get("/api/stats").json()["operator"]
+                    if not snap["switching"] and not snap["model_loaded"]:
+                        break
+                    time.sleep(0.005)
+
+                res = client.post("/api/model", json={"model": "medium"})
+                self.assertEqual(res.status_code, 200)
+                self.assertEqual(res.json()["model"], "medium")
+                time.sleep(0.05)
+                self.assertEqual(calls, ["large-v3", "medium"])
+
 
 @unittest.skipUnless(FASTAPI_AVAILABLE, "fastapi not installed in active interpreter")
 class TestCudaModelLoaderCacheFirst(unittest.TestCase):
