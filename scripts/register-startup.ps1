@@ -4,13 +4,14 @@ param(
 
 $ErrorActionPreference = "Stop"
 
-$ProjectRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
+$ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
+$ProjectRoot = Split-Path -Parent $ScriptDir
 $TaskName = "LiveTamilCaptions"
 
 if ($Windowless) {
     $PythonW = Join-Path $ProjectRoot ".venv\Scripts\pythonw.exe"
     if (-not (Test-Path $PythonW)) {
-        throw "pythonw.exe not found at $PythonW. Run .\setup.ps1 first."
+        throw "pythonw.exe not found at $PythonW. Run .\scripts\setup.ps1 first."
     }
     $Action = New-ScheduledTaskAction `
         -Execute $PythonW `
@@ -18,7 +19,7 @@ if ($Windowless) {
         -WorkingDirectory $ProjectRoot
     $ModeLabel = "windowless (pythonw.exe)"
 } else {
-    $StartScript = Join-Path $ProjectRoot "start-server.ps1"
+    $StartScript = Join-Path $ScriptDir "start-server.ps1"
     $Action = New-ScheduledTaskAction `
         -Execute "powershell.exe" `
         -Argument "-NoProfile -ExecutionPolicy Bypass -File `"$StartScript`"" `

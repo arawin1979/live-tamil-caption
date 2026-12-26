@@ -18,11 +18,11 @@ See [ARCHITECTURE.md](../ARCHITECTURE.md), [GLOSSARY.md](../GLOSSARY.md), and [a
 2. **Model Runtime & Operator Store (`model_runtime.py`):**
    - `ModelRuntime` serializes CUDA inference and `Model` swaps on `ThreadPoolExecutor(max_workers=1)`, enforces unload-before-load + rollback on failure, and persists `config.json` (`large-v3`, `int8_float16` default) and `pure_tamil_words.json`.
 3. **Transport & Bootstrap (`server.py`):**
-   - FastAPI/Uvicorn (`cert.pem`, `cert-key.pem`, port `8443`), explicit `bootstrap_runtime_environment()`, `/static` mount, HTTP/WS endpoints, and `psutil`/NVML stats.
-4. **Frontend (`index.html`, `stats.html`, `static/`):**
-   - `index.html`: TV-distance **Viewer** UI (themes, `A-`/`A+`, `Clear`, `Start/Stop`, Screen Wake Lock) + closed-by-default `⚙` **Operator** drawer.
-   - `stats.html`: Performance monitor (`/stats`) with live CPU/RAM/GPU/VRAM/latency charts and log viewer.
+   - FastAPI/Uvicorn (`certs/cert.pem`, `certs/cert-key.pem` with legacy root fallback, port `8443`), explicit `_configure_nvidia_dll_paths()`, `/static` mount, HTTP/WS endpoints, and `psutil`/NVML stats.
+4. **Frontend (`static/`):**
+   - `static/index.html`: TV-distance **Viewer** UI (themes, `A-`/`A+`, `Clear`, `Start/Stop`, Screen Wake Lock) + closed-by-default `⚙` **Operator** drawer.
+   - `static/stats.html`: Performance monitor (`/stats`) with live CPU/RAM/GPU/VRAM/latency charts and log viewer.
    - `static/audio_pcm.js` & `static/operator_controls.js`: Shared zero-build ES modules.
 5. **Dependencies, Operations & Tests:**
-   - `requirements.txt` + `setup.ps1` + `start-server.ps1` + `register-startup.ps1` (`LiveTamilCaptions` Scheduled Task).
+   - `requirements.txt` + `scripts/setup.ps1` + `scripts/start-server.ps1` + `scripts/register-startup.ps1` (`LiveTamilCaptions` Scheduled Task).
    - Automated tests in `tests/` (`unittest` + `node --test`).

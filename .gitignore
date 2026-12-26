@@ -8,6 +8,7 @@ __pycache__/
 *$py.class
 
 # Local TLS certificates & private keys
+certs/
 cert.pem
 cert-key.pem
 *.pem

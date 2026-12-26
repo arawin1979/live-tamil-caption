@@ -1,6 +1,7 @@
 $ErrorActionPreference = "Stop"
 
-$ProjectRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
+$ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
+$ProjectRoot = Split-Path -Parent $ScriptDir
 Set-Location $ProjectRoot
 
 Write-Host "=== Live Tamil Captions Setup ===" -ForegroundColor Cyan
@@ -60,13 +61,19 @@ if ($MkcertCmd) {
         Write-Host "  Detected LAN IP: $LanIp"
     }
 
-    Write-Host "  Generating cert.pem and cert-key.pem..."
-    & mkcert -cert-file cert.pem -key-file cert-key.pem @Hosts
+    $CertsDir = Join-Path $ProjectRoot "certs"
+    New-Item -ItemType Directory -Path $CertsDir -Force | Out-Null
+    $CertFile = Join-Path $CertsDir "cert.pem"
+    $KeyFile = Join-Path $CertsDir "cert-key.pem"
+
+    Write-Host "  Generating certs\cert.pem and certs\cert-key.pem..."
+    & mkcert -cert-file $CertFile -key-file $KeyFile @Hosts
     Write-Host "  Certificates created successfully." -ForegroundColor Green
 } else {
     Write-Warning "mkcert is not installed. Install it (e.g. 'winget install FiloSottile.mkcert') and run:"
     Write-Host "  mkcert -install"
-    Write-Host "  mkcert -cert-file cert.pem -key-file cert-key.pem <YOUR_LAN_IP> localhost 127.0.0.1 ::1"
+    Write-Host "  New-Item -ItemType Directory -Force certs | Out-Null"
+    Write-Host "  mkcert -cert-file certs\cert.pem -key-file certs\cert-key.pem <YOUR_LAN_IP> localhost 127.0.0.1 ::1"
 }
 
 Write-Host "=== Setup complete! ===" -ForegroundColor Cyan

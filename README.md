@@ -11,15 +11,16 @@ Self-hosted, real-time Tamil (`ta`) live-captioning web server powered by **Fast
 
 1. Run the setup script from PowerShell:
    ```powershell
-   .\setup.ps1
+   .\scripts\setup.ps1
    ```
-   This creates `.venv`, installs dependencies from `requirements.txt` (including `fastapi`, `uvicorn[standard]`, `faster-whisper`, `numpy`, `psutil`, `nvidia-ml-py`, and CUDA/cuDNN wheels), configures NVIDIA DLL paths, verifies CUDA GPU detection, and generates `cert.pem` / `cert-key.pem` if `mkcert` is installed.
+   This creates `.venv`, installs dependencies from `requirements.txt` (including `fastapi`, `uvicorn[standard]`, `faster-whisper`, `numpy`, `psutil`, `nvidia-ml-py`, and CUDA/cuDNN wheels), configures NVIDIA DLL paths, verifies CUDA GPU detection, and generates `certs/cert.pem` / `certs/cert-key.pem` if `mkcert` is installed.
 
 2. If `mkcert` is not installed yet:
    ```powershell
    winget install FiloSottile.mkcert
    mkcert -install
-   mkcert -cert-file cert.pem -key-file cert-key.pem <YOUR_LAN_IP> localhost 127.0.0.1 ::1
+   New-Item -ItemType Directory -Force certs | Out-Null
+   mkcert -cert-file certs/cert.pem -key-file certs/cert-key.pem <YOUR_LAN_IP> localhost 127.0.0.1 ::1
    ```
 
 3. **Trust the local CA on your iPad** (one-time):
@@ -40,10 +41,10 @@ The server listens on `https://0.0.0.0:8443` (first run downloads the `large-v3`
 Keep this separate from Homebox so each service has independent restarts and rotating logs (`logs/server.log`, 10 MB × 5 backups):
 ```powershell
 # Windowless (no terminal window, recommended):
-.\register-startup.ps1 -Windowless
+.\scripts\register-startup.ps1 -Windowless
 
 # Or visible terminal window:
-.\register-startup.ps1
+.\scripts\register-startup.ps1
 
 Start-ScheduledTask -TaskName LiveTamilCaptions
 ```

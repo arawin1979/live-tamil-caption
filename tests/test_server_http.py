@@ -95,6 +95,8 @@ class TestServerHttpAndWebSocket(unittest.TestCase):
 
                 res_js = client.get("/static/operator_controls.js")
                 self.assertEqual(res_js.status_code, 200)
+                self.assertEqual(client.get("/").status_code, 200)
+                self.assertEqual(client.get("/stats").status_code, 200)
 
                 with client.websocket_connect("/ws") as ws:
                     status_msg = ws.receive_json()
@@ -333,6 +335,30 @@ class TestServerHttpAndWebSocket(unittest.TestCase):
                 self.assertEqual(res.json()["model"], "medium")
                 time.sleep(0.05)
                 self.assertEqual(calls, ["large-v3", "medium"])
+
+    def test_resolve_tls_cert_paths_prefers_certs_dir_with_root_fallback(self) -> None:
+        from server import resolve_tls_cert_paths
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.assertEqual(
+                resolve_tls_cert_paths(root),
+                (root / "certs" / "cert.pem", root / "certs" / "cert-key.pem"),
+            )
+
+            legacy_cert = root / "cert.pem"
+            legacy_key = root / "cert-key.pem"
+            legacy_cert.write_text("legacy-cert", encoding="utf-8")
+            legacy_key.write_text("legacy-key", encoding="utf-8")
+            self.assertEqual(resolve_tls_cert_paths(root), (legacy_cert, legacy_key))
+
+            certs_dir = root / "certs"
+            certs_dir.mkdir()
+            primary_cert = certs_dir / "cert.pem"
+            primary_key = certs_dir / "cert-key.pem"
+            primary_cert.write_text("primary-cert", encoding="utf-8")
+            primary_key.write_text("primary-key", encoding="utf-8")
+            self.assertEqual(resolve_tls_cert_paths(root), (primary_cert, primary_key))
 
 
 @unittest.skipUnless(FASTAPI_AVAILABLE, "fastapi not installed in active interpreter")

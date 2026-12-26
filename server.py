@@ -34,9 +34,10 @@ except ImportError:
     pynvml = None
 
 BASE_DIR = Path(__file__).resolve().parent
-INDEX_FILE = BASE_DIR / "index.html"
-STATS_FILE = BASE_DIR / "stats.html"
 STATIC_DIR = BASE_DIR / "static"
+INDEX_FILE = STATIC_DIR / "index.html"
+STATS_FILE = STATIC_DIR / "stats.html"
+CERTS_DIR = BASE_DIR / "certs"
 LOG_DIR = BASE_DIR / "logs"
 LOG_FILE = LOG_DIR / "server.log"
 CONFIG_FILE = BASE_DIR / "config.json"
@@ -517,16 +518,29 @@ def create_app(
 app = create_app()
 
 
+def resolve_tls_cert_paths(base_dir: Path = BASE_DIR) -> tuple[Path, Path]:
+    """Prefer certs/cert.pem + certs/cert-key.pem, falling back to legacy root .pem files."""
+    certs_dir = base_dir / "certs"
+    primary_cert = certs_dir / "cert.pem"
+    primary_key = certs_dir / "cert-key.pem"
+    if primary_cert.exists() and primary_key.exists():
+        return primary_cert, primary_key
+    legacy_cert = base_dir / "cert.pem"
+    legacy_key = base_dir / "cert-key.pem"
+    if legacy_cert.exists() and legacy_key.exists():
+        return legacy_cert, legacy_key
+    return primary_cert, primary_key
+
+
 if __name__ == "__main__":
     _configure_nvidia_dll_paths()
     log_cfg = configure_logging(log_file=LOG_FILE)
-    cert_file = BASE_DIR / "cert.pem"
-    key_file = BASE_DIR / "cert-key.pem"
+    cert_file, key_file = resolve_tls_cert_paths(BASE_DIR)
     if not cert_file.exists() or not key_file.exists():
         logger.error(
-            "TLS certificate files not found (%s, %s). Run setup.ps1 or generate them with mkcert.",
-            cert_file.name,
-            key_file.name,
+            "TLS certificate files not found (%s, %s). Run scripts\\setup.ps1 or generate them with mkcert.",
+            cert_file.relative_to(BASE_DIR),
+            key_file.relative_to(BASE_DIR),
         )
         sys.exit(1)
 
